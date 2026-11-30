@@ -741,15 +741,16 @@ playtest list 5 item 59]. The tumbleweeds roll with the weather's wind: [wind](w
   `engine/nvf-play/src/phys/tests.rs`] (docs/design/layer4-play.md §6).
 - **Snapshots**: `PhysWorld::snapshot` copies the whole world (bodies, colliders, contact
   graph, islands, broad phase); stepping the copy and the original with the same inputs
-  stays bit-identical, a character included [observed: test
+  stays bit-identical, a character included [implementation evidence: test
   `snapshot_continues_identically`].
-- **rapier quirk**: bringing queries up to date between steps runs rapier's collision-only
+- **Query refresh backends**: [implementation history: registry collision-only route]
+  Bringing queries up to date between steps ran rapier's collision-only
   pipeline, which consumes the change flags of newly inserted bodies without registering
   them for simulation; a dynamic body added and then queried (or added while a character
-  moves, since `move_character` updates queries first) never moved [observed: test
-  `bodies_added_then_queried_still_simulate`, rapier 0.36.0]. `update_queries` flags such
+  moves, since `move_character` updates queries first) never moved [implementation evidence: test
+  `bodies_added_then_queried_still_simulate`, rapier 0.36.0]. That route flags such
   bodies changed again so the next step registers them. Re-check when upgrading rapier.
-  This rearm must also keep a kinematic body's queued next pose. `set_position`
+  For that registry route (#2638), the rearm must also keep a kinematic body's queued next pose. `set_position`
   replaces both its current and next pose; `character::apply_move` has already queued
   the next translation before the fixed step [documented: rapier3d 0.36.0,
   `dynamics/rigid_body.rs`, `set_position` and `set_next_kinematic_position`;
@@ -761,10 +762,10 @@ playtest list 5 item 59]. The tumbleweeds roll with the weather's wind: [wind](w
   followed by an unrelated insertion and query. The query must not advance time or
   erase the movement that the next step consumes. These are authored implementation
   controls, not measurements of the original game.
-  The same query loses the wake-up of a sleeping kinematic body that is teleported
+  The collision-only query also loses the wake-up of a sleeping kinematic body that is teleported
   (`place_character` on a character that was not moved for a few seconds): the body
   stayed where it was put while the character walked on, so rays and other characters
-  met it there [observed: test `a_placed_character_takes_its_body_along`]. Placed
+  met it there [implementation evidence: test `a_placed_character_takes_its_body_along`]. Placed
   bodies are woken again after the query, like struck ones (`PhysWorld::body_placed`).
   The same pipeline loses the wake-up of a sleeping body that was struck
   (`push_ref`, `push_dynamic`) since the last step: the body counts as awake, keeps its
@@ -783,6 +784,17 @@ playtest list 5 item 59]. The tumbleweeds roll with the weather's wind: [wind](w
   outside the awake set, or one in a sleeping set whose island has a body in the awake set,
   is woken with its island; a fixed body still listed in an island has its type told again
   for the next step. The exit log's "island repairs after query refreshes" line counts them.
+  [documented: current selected backend] This branch instead uses the vendored
+  Rapier 0.36.1 zero-dt physics-registration path, including its deferred-BVH join
+  and sleeping-bootstrap corrections. It does not rearm inserted bodies with
+  `set_position`. Each quarantine report is consumed before another pipeline call
+  clears it; at most one additional zero-time pass publishes remedy changes, while
+  unexpected pending marks remain dirty. See
+  [the query-refresh lifecycle note](query-refresh-island-lifecycle.md).
+  The three observable motion contracts remain unchanged. The registry rearm
+  correction remains valid for consumers of that route; it is not concatenated
+  with this distinct registration backend. Neither source description establishes
+  new runtime or original-game evidence.
 - **Drawing is not stepping**: frames come at their own rate, between the fixed steps;
   what physics moves is drawn between its last two steps (§5.2), which reads the world
   and never writes it. Everything the simulation sees (the poses written back to the
@@ -1649,6 +1661,31 @@ formula (animation, equipment, encumbrance) is unknown. The male movement clips'
 close to the measured speeds: 85.3 walking, 353.9 running, 282.5 running backwards (a
 backward share of 0.798 against the measured 0.793) [observed: animation.md §9.2];
 whether the game derives its speeds from the clips is [hypothesis].
+
+With a weapon out (#4941) [observed: capture `mv_weapon_speeds`, 2026-11-29, the owner's
+install (GOTY through Steam, xNVSE 6.4.9), save `nvfdoc`, on the same flat ground; each
+stretch from 0.3 s after the keys go down, for 1 s; `IsWeaponOut`, `IsRunning` and `MenuMode`
+read in each; walking is the Run key held with Always Run on], units/s:
+
+| Out | walk forward | walk back | walk right | run forward |
+|---|---|---|---|---|
+| nothing (the 9mm Pistol holstered) | 85.0 | 67.3 | 61.2 | 340.1 |
+| 9mm Pistol | 76.8 | 83.1 | 62.3 | 309.1 |
+| Varmint Rifle | 72.4 | 74.9 | 61.2 | 278.3 |
+| fists raised | 79.5 | 88.6 | 64.5 | 308.5 |
+| fists blocking | 78.2 | | | |
+| 9mm Pistol, left leg crippled | 86.6 | | | 262.9 |
+| the third-person clips' root speed, `mt` / `1hp` (animation.md §9.2) | 85.3 / 81.2 | 67.5 / 87.3 | 85.7 / 82.9 (`1hpleft`) | 353.9 / 353.8 |
+
+Over sixths of a second within a stretch the speed swings by about ±5% (nothing out,
+walking: 82–88). The first run of the job stood still until the add-ons' intro message
+boxes were closed; the job now closes them. Readings [hypothesis]: a weapon out does not
+scale the unarmed speed by one factor. With the pistol or fists out, walking back is faster
+than walking forward, as their back clips' root speeds are (87.3 against 81.2 and 77.5), and
+a crippled leg walks faster than the pistol's own walk. Sideways is about 0.72 of forward
+with nothing out. So the speed may follow each weapon's clips. `nvf-play` moves at 86.8 and
+344 whatever is out (running at 0.9 of that with a two-handed weapon,
+`combat.rs` `run_pace`), and sideways at the forward speed.
 
 Movement scenarios designed from this (`L4.phys.walk.*`, inputs
 `parity-lab/inputs/layer4/move_*.walk.json`, job `mv_traces`, golden builder

@@ -39,7 +39,7 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use fnv_install::reports::Reports;
 use fnv_install::EngineHome;
 use nvf_play::interface::{amber, font_units, u};
-use nvf_play::pause::{FormOver, Paused, ReportEntry};
+use nvf_play::pause::{FormOver, FormTextInput, Paused, ReportEntry};
 use nvf_play::ui_pointer::{Button as UiButton, PointerState};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -251,10 +251,13 @@ fn in_game(paused: Option<&Paused>, script: Option<&nvf_play::script::ScriptStat
     paused.is_some_and(|p| p.0) && script.is_some_and(|s| s.rt.is_some())
 }
 
-fn clear_form_over(mut form: ResMut<Form>, mut over: ResMut<FormOver>) {
+fn clear_form_over(mut form: ResMut<Form>, mut over: ResMut<FormOver>, text_input: Option<ResMut<FormTextInput>>) {
     if form.closing {
         form.closing = false;
         over.set_if_neq(FormOver(false));
+        if let Some(mut text) = text_input {
+            text.set_if_neq(FormTextInput(false));
+        }
     }
 }
 
@@ -283,6 +286,7 @@ fn open(
     mut entry: ResMut<ReportEntry>,
     mut form: ResMut<Form>,
     mut over: ResMut<FormOver>,
+    text_input: Option<ResMut<FormTextInput>>,
     frame: Res<bevy::diagnostic::FrameCount>,
     roots: Query<(Entity, &Visibility), WindowRoots>,
     paused: Option<Res<Paused>>,
@@ -298,6 +302,9 @@ fn open(
     SNAPSHOT_NOW.store(true, Ordering::Relaxed);
     form.reset();
     over.set_if_neq(FormOver(true));
+    if let Some(mut text) = text_input {
+        text.set_if_neq(FormTextInput(true));
+    }
     OPEN.store(true, Ordering::Relaxed);
     form.hidden = roots.iter().filter(|(_, v)| **v != Visibility::Hidden).map(|(e, v)| (e, *v)).collect();
     for (e, _) in &form.hidden {
@@ -520,6 +527,12 @@ fn keys((mut typed, switching): (MessageReader<KeyboardInput>, Option<Res<nvf_pl
             }
             _ => {}
         }
+    }
+    // A controller's B (or Start) is Esc only as a pressed key (`nvf_play::pad::menu_keys`),
+    // with no typed event: it closes the form too ([design]: the controller backs
+    // out of every page of the pause menu). A real Esc has closed it above.
+    if held.just_pressed(KeyCode::Escape) {
+        close(&mut form, &mut commands);
     }
 }
 
@@ -878,7 +891,7 @@ fn draw(mut commands: Commands, mut form: ResMut<Form>, roots: Query<Entity, Wit
                     Phase::Sent => button(FormAct::Close, "Close  Esc", true),
                     Phase::Open => {
                         button(FormAct::Send, "Send  Ctrl+Enter", f.endpoint.0.is_ok() && !f.description.trim().is_empty());
-                        button(FormAct::Close, "Cancel  Esc", true);
+                        button(FormAct::Close, &format!("Cancel  {}", nvf_play::pad::hint_name(&[KeyCode::Escape], nvf_play::pad::PAUSE_AT)), true);
                     }
                     _ => button(FormAct::Close, "Sending...", false),
                 }
@@ -920,6 +933,25 @@ mod tests {
         app.world_mut().write_message(KeyboardInput { state: ButtonState::Released, ..escape.clone() });
         app.update();
         app.world_mut().write_message(escape);
+        app.update();
+        assert!(matches!(app.world().resource::<Form>().phase, Phase::Closed));
+    }
+
+    #[test]
+    fn a_controllers_b_closes_the_report() {
+        // B is Esc as a pressed key only (`nvf_play::pad::menu_keys`): no typed event. The
+        // key state is set by hand (no InputPlugin, which clears a press made between two
+        // updates at the start of the next).
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<KeyboardInput>()
+            .insert_resource(Form { phase: Phase::Open, ..default() })
+            .add_message::<nvf_play::save::SaveRequest>()
+            .add_systems(Update, keys);
+        app.update();
+        assert!(matches!(app.world().resource::<Form>().phase, Phase::Open));
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
         app.update();
         assert!(matches!(app.world().resource::<Form>().phase, Phase::Closed));
     }

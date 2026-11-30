@@ -50,9 +50,25 @@ The reader (`fnv_ui::xml`) never fails. Its rules [hypothesis for each; the orig
 own rules are not known]:
 
 - an end tag closes the innermost open element of the name it gives, with the ones
-  opened inside it; when none of that name is open it closes the innermost open element
-  whatever its name; with nothing open it is dropped. Both MCM spots need this pair of
-  rules to come out as MCM evidently works in the original (one needs each rule);
+  opened inside it, treating `<hotrect>`/`</rect>` and `<rect>`/`</hotrect>` as matching
+  rect-family containers so a typo'd `</rect>` closing an inner `<hotrect>` (as in vanilla
+  `quest_added.xml` [observed: `Fallout - Misc.bsa`]) closes that `<hotrect>` and keeps
+  sibling tiles (e.g. `Button2`) parented under the enclosing `<rect>` rather than popping
+  the enclosing `<rect>` and leaving `<menu>` prematurely closed [observed: Fallout: New
+  Vegas 1.4.0.525 + xNVSE 6.4.9 + UI Organizer 230 / vanilla XML parser, 2026-11-24,
+  `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room
+  staging copy (synthetic prefab XML staged strictly inside the isolated copy and removed
+  after exit; read-only `PrintToConsole` probe; zero writes to game install or Saves),
+  `w4h_01_quest_added_button2_parent` (`tools/capture/nvse/catalogs/wave4h_reconcile.json`,
+  #3802): `PROBE|w4h_01_quest_added_button2_parent|hotrect_rect(ld=1,b1=11,b2Main=22,b2B1=-999,b2Menu=-999)|rect_hotrect(ld=1,in=33,sibMain=44,sibIn=-999,sibMenu=-999)`;
+  zero DLL, PDB, or third-party source consulted]; when none of that name is open it
+  closes the innermost open element whatever its name [hypothesis: preserving traits and
+  operators with typo'd end tags such as Vanilla UI Plus `globals.xml`'s
+  `<_VUI+ScreenRatio>…</_VUI+ScreenHeight>`, `vats_menu.xml`'s `<add>…</suaddb>`, and Just
+  Assorted Mods `jlm.xml`'s `<_JLMAction1..3>…</_JLMInteract1..3>` [observed: public XML
+  files; no third-party DLL or source code consulted]]; with nothing open it is dropped.
+  Both MCM spots need this pair of rules to come out as MCM evidently works in the
+  original (one needs each rule);
 - [hypothesis] an attributeless non-empty start tag `<T>` that is neither a tile/template
   container, `include`, nor an operator closes an open trait of the same name `<T>` when
   that trait already holds non-blank content and only operators (if any) are open inside
@@ -66,7 +82,10 @@ own rules are not known]:
   inner tags inside the trait and still warn);
 - what is still open at the end of a file is closed there (each included file is read
   on its own, so this stays inside the include);
-- a start tag cut short by `<` ends there, open (its own end tag follows);
+- a start tag cut short by `<` ends there: open when the cutting tag is its own closing
+  tag (`<systemcolor</systemcolor>` in two vanilla files [observed]), and self-closed
+  (empty) when cut short by a different start tag or enclosing end tag so following
+  sibling traits/tiles are not swallowed [hypothesis];
 - an element opened inside 256 open ones is left out with everything in it, up to its own
   end tag [design: `xml::MAX_DEPTH`, NVForever's own guard against running out of stack on
   a broken or crafted file, #3156; no vanilla file comes near it];
@@ -141,15 +160,22 @@ codes [documented: GetActiveMenuMode]. Other numbers stay as before [hypothesis]
   hud_hardcore2 hc2-hc5; hud.md §14.8];
 - every other constant reads 0 as a number [hypothesis].
 
-Scripts can also write standalone entity tokens into a trait via `SetUIString` /
-`SetUIStringAlt` with or without a trailing semicolon (e.g. `"&false"`, `"&true"`,
-`"&center"`) [hypothesis: JIP UI scripts hide vanilla tiles by writing `"&false"` to
-`.../visible`, relying on the trait parser recognising `&name` constants the same as XML
-entities; observer check]. NVForever keeps the written `Value::Str` text verbatim for
-`GetUIString`, while evaluating standalone `&name` / `&name;` ASCII identifier strings
-(excluding `&-sName;` game-string placeholders and mixed prose) identically to
-`Value::Sym` for `truthy()`, `num()`, `eq`, `justify`, and suffix-`<copy>` lookup
-[design: `fnv_ui::value`].
+Scripts writing entity-shaped strings via `SetUIString` (e.g. `"&false"`, `"&true"`,
+`"&center"`) store the string verbatim without resolving it to a numeric entity constant:
+`GetUIFloat` reads `0` for all three (`&false`, `&true`, and `&center`, overwriting the
+prior numeric value) while `GetUIString` reads `"&false"` verbatim [observed: Fallout:
+New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-24, `GSDocMitchellHouse`
+(`0x00103DF9`), 10 official base masters, `w4d_43_nif_selector_and_ui_entities`
+(`tools/capture/nvse/catalogs/wave4d_extenders.json`, #3679):
+`HUDMainMenu/ReticleCenter/visible` `ret=64` -> `SetUIString "&false"` => `f=0 [&false]`,
+`SetUIString "&true"` => `t=0`, `SetUIString "&center"` => `c=0`; no DLL or source
+consulted]. Accordingly, `Value::Str` parses only numeric text in `Value::num()` (so
+`GetUIFloat` / `GetUIFloatAlt` return `0.0` for `"&true"` as well as `"&false"` and
+`"&center"`), while static XML entities parsed as `Value::Sym` keep their numeric values
+(`&true;` -> `1`, menu classes -> their IDs). NVForever still matches standalone `&name` /
+`&name;` ASCII identifier strings (excluding `&-sName;` game-string placeholders and mixed
+prose) against `Value::Sym` for `truthy()`, `eq`, `justify`, and suffix-`<copy>` lookup
+while keeping the written `Value::Str` verbatim for `GetUIString` [design: `fnv_ui::value`]. `GetUIString` on a numeric trait returns `""` rather than formatting the number [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated staging copy, read-only, `w6d13_01_uifloat_alt_set_mod_and_missing_returns` (`tools/capture/nvse/catalogs/wave6d13_ui_controls_camera_anim.json`): `str(Init,Plain,Ex9,Alt3,sa=1/0,num=[],mis=[])`; no DLL or source consulted].
 
 ### 2.4 Game setting strings
 
@@ -284,7 +310,13 @@ The names with no record in the vanilla masters, by spelling:
 - A trait holds a number or a string; in the original it is both at once [documented:
   AddTraitToTile notes]. NVForever holds one and reads it as the other on demand:
   - text reads as a number when it is one, else 0;
-  - a whole number reads as text without a point [hypothesis].
+  - a whole number reads as text without a point; a fractional number prints as the
+    shortest text that reads back as the same single-precision float (`f32`), falling
+    back to `f64` when `f32` overflows or underflows to zero [hypothesis: original-game
+    float-to-string formatting for traits is not captured; single precision avoids
+    exposing `f64` rounding tails when code-written `f32` fractions such as `user5`
+    are multiplied by XML constants like `_VUI+CNDmax`; design: `f64` fallback outside
+    finite non-zero `f32` range].
 - A trait is written either as a plain value (`<width> 400 </width>`, `<visible>
   &false; </visible>`, `<string> &-sTitle; </string>`) or as operators (§4).
 - Names are compared without case. Traits beginning `_` are the files' own (`_Value`,
@@ -333,6 +365,12 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
   child cannot override a hidden parent.
 - [hypothesis] True `clips` crops children to this tile's rectangle. Nested ancestor
   clips intersect; a disjoint intersection is empty. The tile's own box is unchanged.
+  [observed: #4685, a player's screenshot of the original's World Map] Not for the map's
+  dotted line: `PathLineTemplate`'s line is a child of a `WaypointTemplate` node (about 17
+  units, `clips` true) and is drawn from the arrow to the far marker, far outside the
+  node's box. As with list rows (pipboy.md, "List-row `<clips>`"), NVForever marks the
+  lines `OUTSIDE_CLIP`, so the map's window above the node cuts them and the node does
+  not [design]. Whether `clips` crops children anywhere in the original is still open.
 - [observed] True `clipwindow` crops a tile's descendants to its rectangle in the
   drawing: the tutorial menu's scrolled text stops part way through a line at the column's
   top and bottom edges (private capture hud_tutorial_more, 1280 x 720, shots
@@ -443,8 +481,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   this change lines × the font's size); the layout uses it for a text tile without its
   own `height` (§3.1.1), and the code writes no text tile's `height` into the tree
   [design: not yet needed].
-- [hypothesis] Colour: a tile's own `systemcolor`; else its own `red`/`green`/`blue`
-  when it sets any; else the nearest tile above's `systemcolor`; else system colour 1, the
+- [hypothesis] Colour: a tile's own `systemcolor`; else its own non-black
+  `red`/`green`/`blue` when it sets any; else the nearest tile above's `systemcolor` (so
+  child prefabs that copy missing `red`/`green`/`blue` traits from a parent — evaluating to
+  0/0/0 — still inherit an enclosing menu's `systemcolor`, while `&nosystemcolor;` /
+  `&uselocalcolor;` / `0` on the tile or ancestor yields local RGB); else its own
+  `red`/`green`/`blue` when no ancestor sets `systemcolor`; else system colour 1, the
   HUD's [documented: GECK wiki Color UI directives, "Systemcolor is by default 1 and always
   assign"; T12c: until then its own, white, which drew `AmmoTypeLabel`, a menu child with
   no colour above it, white].
@@ -464,6 +506,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   prefab's own expression, the child's width plus `_horbuf` [documented: text_box.xml])
   and `RadiationMeter/radiation_text_value` (`fnv_game::ui_hud::write_text_widths`),
   only with the game's fonts. A tile without a `string` keeps its width [design].
+- The other HUD text tiles whose file gives no `width` (the ones mods add) are measured the
+  same way, in their own font and wrap, again when their string changes; the engine marks
+  the width it wrote (`_NVFMeasured`) so it keeps measuring that tile (#4493)
+  [hypothesis: the original measures every text tile; observed in FadedLight's Nuclear
+  Sunset fork: MAPMO's clock centres itself by its own width, read 0 and ran off the right
+  edge] (`fnv_game::ui_hud::unmeasured_texts`, `nvf-play/src/tiles/draw.rs`).
 
 ### 3.1.3 The whole menu, `zoom`, `tile`, `texatlas` (T12a)
 
@@ -500,6 +548,13 @@ stands unchanged: every picture stretched, the shared atlas only.
   `template_meter`]. Zoom as a multiplier of the picture's size [documented: GECK wiki
   Zoom]; no vanilla tiled picture has a zoom; T12c's condition fill is given one
   (`vanilla::CONDITION_FILL_ZOOM`, hud.md §14.7) [design].
+  [observed: #4685, a player's screenshot of the original's World Map] `tile` `&scale;`
+  (only `PathLineTemplate`'s dotted line; `&scale;` is the number 0, so not a true
+  `tile`) repeats the picture along the box at the box's height, its shape kept: the
+  original's line is a row of whole dots. Read as a false `tile`, the 64 x 16 picture
+  stood once at its texels' size and the 5.8-high line showed a sliver of one dot
+  (`draw::Fit::TiledToHeight`) [design: the repeat at the box's height, as the hand-built
+  line's `PATH_TILE`].
   [design, T12d] The repeats are drawn as one image: the picture's texels (its atlas
   piece's or its own file's, decoded on the CPU) repeated into an RGBA image the box's
   size in whole texels, stretched over the box (cut to it) and sampled linearly
@@ -1087,13 +1142,13 @@ rule are in the code beside it. Smoke: `ui-gradual-in-game`, `ui-string-dimensio
 | SetUIFloatGradual | SetUIFloatGradual [documented] | modes 0-3 on real time; stop with the path, stop and set with a start; the engine steps them after the scripts, before `Ui::update` (`engine/nvf-play/src/tiles/mod.rs`) | linear in time [hypothesis]; a missing duration ends at once [hypothesis] |
 | GetUIFloatGradualActiveForTile, …ForTileTrait, …Mode, …Timer | the four SUP pages [documented] | read JIP's table; Mode -1 when none [documented] | Timer -1 when none, a repeating change's time left is its round's [hypothesis] |
 | SetUIStringReveal, CacheUIStringReveal(Alt) | SetUIStringReveal, CacheUIStringReveal [documented] | letters by the time's share, from the left or right, inverted, ease in as the square [hypothesis for the rounding, the right and the ease] | none |
-| SetUIFloatMultiple | SetUIFloatMultiple [documented] | every tile inside of the type, that has the trait; the count back [design] | whether it makes the trait [hypothesis: not] |
+| SetUIFloatMultiple | SetUIFloatMultiple [documented] | the named tile itself and every descendant of the type that already has the trait; does not create missing traits; returns 0 [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN 57.30 + SUP NVSE Plugin 855, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated staging copy, read-only, `w6d13_04_setuifloatmultiple_scope_filter_and_dumptileinfotoarray` (`tools/capture/nvse/catalogs/wave6d13_ui_controls_camera_anim.json`): `all(r=0,p=111,r1=111,t1=111,i1=111,no=-999)\|flt2(r=0,r1=111,t1=111,i1=222)`; no DLL or source consulted] | none |
 | AttachUIXML, AttachUIComponent | AttachUIXML, AttachUIComponent [documented] | a single `rect` into `HUDMainMenu`'s root, kept in `UiExtra::attached` with the reference and node; 1 or 0; the VM formats the component. Replaces the one attached before to the same (reference, node, rect name), keeps it hidden until placed, drops it when the reference is deleted, disabled or outside the loaded cells [design]; placed over the node on screen each frame, hidden off screen or without the node (`ui_more::place_attachments`, `nvforever` `ui_attach.rs`, #1835) [design] | the rules on screen are our own (below) |
 | AddTraitToTile | AddTraitToTile [documented] | makes or sets the trait; an empty name makes none (0) [design] | the original's list of trait ids it allows is not known: any other name taken [hypothesis] |
-| GetUIValueType, GetUIElementType | the SUP pages [documented] | 1/2/3 and -1; 1-5 by tile kind; GetUIElementType uses the live cursor tile for a missing or nonexistent path, -1 with none [design: `ui_more::inspection_tile`] | `nif` 4, other kinds 0 [hypothesis] |
+| GetUIValueType, GetUIElementType | the SUP pages [documented] | 1/2/3 and -1; 1-5 by tile kind; GetUIElementType uses the live cursor tile for a missing or nonexistent path, 0 with none [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN 57.30 + SUP NVSE Plugin 855, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated staging copy, read-only, `w6d13_03_ui_inject_xml_loaded_valuetype_and_elementtype` (`tools/capture/nvse/catalogs/wave6d13_ui_controls_camera_anim.json`): `et(m=5,r=1,t=3,i=2,x=0)`; no DLL or source consulted] | `nif` 4, other kinds 0 [hypothesis] |
 | SortUIListBox | SortUIListBox [documented] | keys `-`, `#`, `@`; `$destination$increment` (default `_y`, `height`); numeric keys in a total order, NaN keys at the ends (`total_cmp`) [design] | which children are items (those with the destination), the first value (the smallest), the case [hypothesis each] |
 | GetStringUIDimensions | GetStringUIDimensions [documented] | width, height and actual `Font::lines` count through the VM's output variables; owned metrics installed before startup/load scripts (`tiles::MenuFiles`, `script.rs`), using the renderer's localized `font_file`, font selection and wrapping [design] | unavailable metrics write three zeros; failed reads retry at most once a second on query, successful metrics are cached without GPU atlas uploads [design: NVForever policy, not documented original behavior] |
-| DumpTileInfo, DumpTileInfoALL, DumpTileInfoToArray | the three SUP pages [documented] | `[ Tilename ] : name` and `[ trait ] : value` lines (the ToArray page's example output) to the console, or to NVForever's log for DumpToFile (never `SUPNVSE.log` in the game folder); ToArray a string map; DumpTileInfo uses the live cursor tile for a missing or nonexistent path (path argument 1); ALL lists menus; ToArray still requires a path [design: `ui_more`] | none |
+| DumpTileInfo, DumpTileInfoALL, DumpTileInfoToArray | the three SUP pages [documented] | `[ Tilename ] : name` and `[ trait ] : value` lines (the ToArray page's example output) to the console, or to NVForever's log for DumpToFile (never `SUPNVSE.log` in the game folder); ToArray returns a string map with `Tilename` and traits for a live tile and `ar_Null` when the path names no tile [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN 57.30 + SUP NVSE Plugin 855, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated staging copy, read-only, `w6d13_04_setuifloatmultiple_scope_filter_and_dumptileinfotoarray` (`tools/capture/nvse/catalogs/wave6d13_ui_controls_camera_anim.json`): `dump(sz=10,ht=1,tn=[T1],msz=-1)`; no DLL or source consulted]; DumpTileInfo uses the live cursor tile for a missing or nonexistent path (path argument 1); ALL lists menus; ToArray still requires a path [design: `ui_more`] | none |
 | CacheUI, …Float, …String, …ModFloat, …GetFloat, …GetString, …Range, …RangeMod, …Erase, …Dump, …Gradual, …RangeGradual, …GradualDelay, …RangeGradualDelay, each with its Alt | the CacheUI pages (CacheUIModFloat's is `CacheUIMod`) [documented] | caches per calling plugin, Alt per key; delay pulls the value then, flags 0/1/2 and the lock, `match` ends a delay; modes 0-3, 5, 6 | mode 4 (rumble) mentioned but insufficiently specified: waveform, frequency, randomness, decay curve and final value are not given; remains refused (`ui_gradients::mode_built`); RangeMod's page and example differ in argument order, both taken [design]; the script runners' shared cache |
 | CUICreateQueue, CUIGetQueue, CUIGetQueueSize, CUIQueueCycle, CUIQueueFloat | the five pages [documented] | per plugin; toggle, forced add and remove, duplicates | cycle direction 0 [hypothesis] |
 | HudBar… (35 functions) | SUP HUD Bar Functions and each HudBar page [documented] | a `rect NVFHudBar<n>` with `Meter`, `Frame`, `Text`, `ImageEx` in `HUDMainMenu`, per plugin (console: first of the name), written after each change and after a load; types 0-5, value/max/percentage, text with prefix, postfix and max, alpha, colour, system colour, depth, zoom, rotation, size, indent, alt size, texture, text font and justify, auto position, bar and meter traits, all-bars arrays, element paths, debug lines to the log | bound values (ext-sup7.md §3), the visibility conditions 0 and 21-27 with their fades 41-44/61-64 and HudBarGetVisible's -1: hud-bars.md (#1834); reading a texture's size (`iCalculateSize`), the rotation on screen (the traits are written, the tile renderer turns no tile yet); the meter's width as indent plus the share of the rest, type 4 without a built-in `%`, the default max 100 and which elements show by default [hypothesis] |
@@ -1444,13 +1499,23 @@ centre is written to `_MapOriginX`/`_MapOriginY`. The file's own tint (`systemco
 `brightness`) colours it. Engine design choices: the camera draws the world layer only
 (not the player's body or the water's own layer), without fog, clearing to black, with
 no MSAA; it draws to 20,000 units below its height over the player; when `_CameraOffset`
-does not read, it uses the file's 10,000.
+does not read, it uses the file's 10,000. At startup, `nvforever::minimap_render` reads
+`NVSE\Plugins\ModernMinimap.ini` case-insensitively through the VFS ([documented: Modern
+Minimap - ESPless v4.2.1 (by Stentorious & xConfused,
+`https://www.nexusmods.com/newvegas/mods/90574`), shipped
+`Data\NVSE\Plugins\ModernMinimap.ini`, comment `"; Controls the texture size of the
+minimap render"`, default `[General] textureSize=1024`; no DLL or plugin source
+consulted]) using a BOM-, comment-, and UTF-8-safe byte parser [design]; positive finite
+`[General] textureSize` values are clamped to `256..=2048` and snapped to the nearest
+power of two (`256`, `512`, `1024`, `2048`) [design], driving both the render-target
+`Image` extent and the size published to `RuntimeImages`. When the INI is absent, omits
+`textureSize`, or specifies a non-finite / `< 1` / invalid value, NVForever defaults to
+`1024` so unmodded vanilla behavior is unchanged [design].
 
-[hypothesis] The plugin's camera is orthographic with north up, and its picture is 1024
-texels square (`textureSize=1024`, taken to be the plugin INI's default). Neither has
-been observed in the original game. Open: the plugin's
-exact look (classic mode's shading, interiors under a ceiling 10,000 over the player)
-and the INI's other settings are not read; the picture is the lit scene from above.
+[hypothesis] The plugin's camera is orthographic with north up. This has not been observed
+in the original game. Open: the plugin's exact look (classic mode's shading, interiors
+under a ceiling 10,000 over the player) and any other INI settings future versions may add
+are not read; the picture is the lit scene from above.
 
 ## 12. BookMenu layout variants and JIP TextInput layout (`BookMenu`, `TextEditMenu`)
 
@@ -1516,3 +1581,18 @@ menu layouts.
   `user*` traits on `TEM_InputText` for scrollbar line math (`user0`/`user1`/`user2`),
   have not been observed in the original game; NVForever does not render `TextEditMenu`
   from its XML tiles yet (the hand-built `chargen::name` box continues to draw it).
+
+### 12.3 Shared `GenericMenu` class indexing (`fnv_ui::MenuIndex`)
+
+- [observed: vanilla `Fallout - Misc.bsa` `menus\generic\quest_added.xml` and
+  `menus\generic\skill_perk.xml`] Multiple distinct vanilla menus under `menus\generic\`
+  declare distinct `<menu name="...">` roots (`QuestAddedMenu`, `SkillPerkMenu`) while
+  sharing `<class>&GenericMenu;</class>`. `GenericMenu` is not one of the 40 single-file
+  `MENU_CLASSES` entries (`crates/fnv-ui/src/value.rs`).
+- [design: `crates/fnv-ui/src/index.rs`] When multiple files declare
+  `<class>&GenericMenu;</class>`, `MenuIndex::build` keeps the first sorted path in
+  `classes` (`class_path("GenericMenu")`), records additional paths in sorted order under
+  `variants("GenericMenu")`, and does not emit a spurious `duplicate menu class
+  genericmenu` warning. Each menu's `<menu name="...">` entry (`path(name)`) and all 40
+  `MENU_CLASSES` lookups (`code_path(code)`) are unchanged, and duplicate `<menu name="...">`
+  collisions still emit `duplicate menu ...` warnings as before.

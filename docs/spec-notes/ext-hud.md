@@ -10,8 +10,15 @@ Plain-language notes for `crates/fnv-game/src/nvse_hud.rs` and the control funct
 - `GetHUDVisibilityOverride` (JohnnyGuitar) returns a bit mask, one bit per HUD element,
   bits 0-16 from Action Points to Hardcore Mode [documented: the page's flag list]. At rest
   it reads 131071, all 17 bits [observed: hud1].
-- `SetHUDVisibilityOverride n` stores the mask; it reads back in the same frame and the next
-  [observed: hud1, 3]. Whether the engine's HUD hides the elements is not built yet.
+- `SetHUDVisibilityOverride n` stores the mask as an unsigned 32-bit value (so `-1` wraps
+  to `4294967295` / `0xFFFFFFFF`, and `Get/SetHUDVisibilityFlags` share the same mask); it
+  reads back in the same frame and the next [observed: hud1, 3; observed: Fallout: New
+  Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JohnnyGuitarNVSE 528 + SUP NVSE Plugin 855,
+  2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated
+  staging copy, read-only, `w6d13_08_hud_visibility_override_vs_flags_and_shudder_stub`
+  (`tools/capture/nvse/catalogs/wave6d13_ui_controls_camera_anim.json`):
+  `init(jg=131071,sup=131071)|setJG15(15,15)|setSUP31(31,31)|neg=4294967295|hi=1048575|rest=131071`;
+  no DLL or source consulted]. Whether the engine's HUD hides the elements is not built yet.
 - `GetHUDShudderPower` reads 0 at rest [observed: hud1]. Nothing in NVForever shakes the HUD,
   so it always reads 0 [hypothesis].
 
@@ -22,12 +29,20 @@ Plain-language notes for `crates/fnv-game/src/nvse_hud.rs` and the control funct
   [observed: hud1]. NVForever takes the point from the engine's crosshair ray; a headless run
   has no ray and gives ar_Null.
 - `GetReticleTargetLimb [maxRange]` reads -1 with no actor in the crosshair [observed:
-  hud1]. On an actor hit by the crosshair's far ray, NVForever resolves the hit capsule's
-  BPTD body part to its `BodyLocation` code (0 torso, 1–2 head, 3–4 left arm, 5–6 right
-  arm, 7–9 left leg, 10–12 right leg, 13 brain, 14 held weapon) [documented:
-  GetReticleTargetLimb, GetHitLocation], honouring the optional `maxRange` cap (0 or
-  omitted uses the full reticle reach). Non-actors, misses, gore pieces, and actors
-  without posed body parts (single-capsule fallback) read -1 [design].
+  hud1; observed: 2026-11-23, `GSDocMitchellHouse` (`0x00103DF9`), Fallout: New Vegas
+  1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 10 official base masters, `#3678` / PR `#3679`
+  probe `w1_3606_hit_3d_dir_and_base_damage`: placing Player 150u South of restrained Doc
+  Mitchell (`0x00104C0F`, `SetAngle Z 180`) and sweeping `Player.SetAngle X` across `-7`,
+  `0`, `15`, and `-80` returned `1` (Head), `0` (Torso), `10` (Right Leg), and `-1` on
+  empty space, non-actor statics, and above-head misses; no DLL or source consulted]. On an actor hit by the
+  crosshair's far ray, NVForever resolves the hit capsule's BPTD body part to its
+  `BodyLocation` code (0 torso, 1–2 head, 3–4 left arm, 5–6 right arm, 7–9 left leg,
+  10–12 right leg, 13 brain, 14 held weapon) [documented: GetReticleTargetLimb,
+  GetHitLocation], honouring the optional `maxRange` cap (0 or omitted uses the full
+  reticle reach). Actors without posed body parts (single-capsule fallback,
+  `fnv_phys::actors::WHOLE`) read 0 (Torso, default body location) while respecting
+  `maxRange`, so scripts distinguish hitting an actor from a miss; non-actors, misses,
+  and detached gore pieces (`fnv_phys::gore::GORE_PART`) read -1 [design].
 
 ## 3. Corner messages
 

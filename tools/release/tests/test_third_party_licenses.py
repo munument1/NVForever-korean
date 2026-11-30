@@ -65,6 +65,13 @@ class StreamlineNotice(unittest.TestCase):
         self.assertEqual(out.count(whole), 1, "the notice's full text, once")
         self.assertIn("MIT text of alpha", out, "the packages' texts are still there")
 
+    def test_the_output_includes_the_full_sgsr2_bsd_notice(self):
+        out, _ = tpl.render(self.pkgs, "rustc 1.0.0 (test)")
+        text = (tpl.REPO / "engine" / "vendor" / "sgsr2" / "LICENSE").read_text(encoding="utf-8").strip()
+        self.assertIn("Qualcomm Snapdragon Game Super Resolution 2", out)
+        self.assertIn("SPDX-License-Identifier: BSD-3-Clause", text)
+        self.assertEqual(out.count(text), 1)
+
     def test_the_output_names_no_nvidia_binary(self):
         out, _ = tpl.render(self.pkgs, "rustc 1.0.0 (test)")
         lowered = out.lower()
@@ -98,6 +105,28 @@ class StreamlineNotice(unittest.TestCase):
                 text = out_file.read_text(encoding="utf-8")
                 self.assertIn("NVIDIA Streamline 2.14.16", text)
                 self.assertIn("Permission is hereby granted", text)
+
+    def test_shared_root_vendor_runtime_is_listed_with_its_licence(self):
+        repo = Path(self.tmp.name) / "checkout"
+        app = package(repo / "engine" / "nvforever", "nvforever", "GPL-3.0-or-later", None)
+        own = package(repo / "crates" / "fnv-phys", "fnv-phys", "GPL-3.0-or-later", None)
+        shared = package(repo / "vendor" / "rapier3d", "rapier3d", "Apache-2.0", "original shared runtime licence")
+        engine = package(repo / "engine" / "vendor" / "gpu-allocator", "gpu-allocator", "MIT", "original engine runtime licence")
+        for pkg in [app, own, shared, engine]:
+            pkg["source"] = None
+        meta = {"packages": [app, own, shared, engine], "workspace_members": [app["id"]],
+                "resolve": {"nodes": [
+                    {"id": app["id"], "deps": [{"pkg": p["id"], "dep_kinds": [{"kind": None}]} for p in [own, shared, engine]]},
+                    *({"id": p["id"], "deps": []} for p in [own, shared, engine])
+                ]}}
+        with mock.patch.object(tpl, "REPO", repo):
+            selected = tpl.third_party(meta, ("nvforever",))
+            self.assertEqual({p["name"] for p in selected}, {"rapier3d", "gpu-allocator"})
+            out, missing = tpl.render(sorted(selected, key=lambda p: p["name"]), "rustc test", notices=())
+        self.assertEqual(missing, [])
+        self.assertIn("- rapier3d 1.0.0: Apache-2.0", out)
+        self.assertIn("original shared runtime licence", out)
+        self.assertIn("original engine runtime licence", out)
 
 
 

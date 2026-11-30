@@ -315,17 +315,33 @@ the sneak HUD's extra follower exclusion is not this query. The allocation-free
 scan stops at its first matching pair and costs O(cached pairs) in the worst case.
 No native opcode, sensing pass, cache or save field is added.
 
-[hypothesis: selected portable query convention] Missing or nonactor receivers
-return numeric zero, matching neighboring implemented queries. This is a selected
-portable policy, not preservation of an old IsActorDetected zero: actual compiled
-public99 source calls refused the unsupported function. That authored CPU result
-is process evidence, not native invalid-input evidence. Native invalid-input
-behavior remains unknown. Unmeasured/cold state reads zero. The query neither refreshes nor
-expires detections and does not add an immediate dead/disabled check. The existing
-engine measurement round owns pruning: it runs every quarter-second and forgets
-pairs older than one game-time second. In a headless Game, merely advancing time
-does not prune pairs; snapshot restoration starts with an empty detection cache.
-These are repository lifecycle choices, not measured native timing.
+[observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-24,
+GSDocMitchellHouse (`0x00103DF9`), 10 official base masters, isolated staging copy
+(read-only), committed probe `w4g_05_isactordetected_and_setclass_invalid` in
+`tools/capture/nvse/catalogs/wave4g_f2_extenders.json` (companion catalog PR #3803);
+no DLL or source consulted] `IsActorDetected` on a non-actor door (`0x00103E61`) returns
+`0` and continues (`detDoor=1:0`), on an explicit null ref logs an xNVSE NULL-reference
+error while returning `0` and continuing (`detNull=1:0`), and on `Player` returns `0`
+even while two actors detect the player (`nDet=2`, `dP=1`, `a1P=1`). Killing a detecting
+actor with `KillActor` immediately drops it from `GetDetectingActors` on the **same
+tick** (`nDet=2 -> 1`), rather than waiting for deferred cache expiry. Verbatim probe
+output:
+- `Attempting to call a function on a NULL reference`
+- `PROBE|w4g_05_isactordetected_and_setclass_invalid|invalid(detDoor=1:0,detNull=1:0|scDoor=1,scNonClas=0,docCls=00015679->00015679,scNull=1)`
+- `PROBE|w4g_05_isactordetected_and_setclass_invalid|detLive(nDet=2,p=0,d=0,a1=0|gd:dP=1,a1P=1,dA1=0,a1D=0,pD=0|killSame:nDet=1,p=0,d=0,a1=0)`
+- `PROBE|w4g_05_isactordetected_and_setclass_invalid|detNext(nDet=1,p=0,d=0,a1=0)`
+
+[observed: 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), committed catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`, `w6d8p2_42_detection_level_and_dead_detector`: `PROBE|w6d8p2_42_detection_level_and_dead_detector|detAP=0 lvlAP=0 valAP=-100 lvlAB=0 isDetP=0 arr1=-1 dtng1=1 dDet=0 dLvl=0 dVal=-100 dArr=-1`; no DLL, PDB, or third-party source consulted] A dead detector reports `0` for both `GetDetected` and `GetDetectionLevel` (`dDet=0 dLvl=0`), `-100` for JIP `GetDetectionValue` (`dVal=-100`), and `ar_Null` (`-1`) for JIP `GetDetectedActors` (`dArr=-1`).
+
+[design] On actor death (`Game::die`, called by `KillActor` and fatal combat damage),
+NVForever immediately clears detections made by the dead actor. `GetDetectingActors`,
+`GetDetected`, `GetDetectionLevel`, `GetDetectionValue`, `GetDetectedActors`, `IsActorDetected`,
+and sneak-detection queries exclude the dead detector on the same tick. This cleanup preserves living observers' cached detections of
+that actor. Explicit null/non-form receivers on `IsActorDetected` log
+`no_reference_call` and return `0` without falling back to `self_ref`, continuing
+script execution. Missing receivers and cold/restored detection caches continue
+to read `0`. Normal cache expiry remains owned by the engine's measurement round
+(every quarter-second, forgetting pairs older than one game-time second).
 
 Process qualification: six authored shared VM controls cover explicit receiver
 precedence, incoming/outgoing pairs, player/self exclusion, teammates, mixed typed
@@ -501,3 +517,7 @@ broader questions).
     factions have mixed reactions (also scripts.md §10).
 11. **Idle collections**: idle timer and pick order on one idle marker (Random against
     Run in Sequence), with the observer's idle readings.
+
+## Wave 6D-8 Live Observation (2026-11-25)
+
+- **`CreateDetectionEvent` single-tick baseline** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probe `w6d8_44_detection_event_and_weapon_sound_level`: `PROBE|w6d8_44_detection_event_and_weapon_sound_level|v0=-100 v1=-100 v2=-100 l2=0 s0=1 s2=2 s99=2 sNeg=2 sRest=1`]: invoking `CreateDetectionEvent` on a distant undetected actor left `GetDetectionValue == -100` and `GetDetectionLevel == 0` within the same tick (`v0=-100 v1=-100 v2=-100 l2=0`).

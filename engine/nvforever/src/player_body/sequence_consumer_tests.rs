@@ -182,6 +182,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         attached: None,
         weapon_model: None,
         weapon_emitter: None,
+        weapon_materials: None,
         weapon_parts: vec![],
         idle_logged: false,
         sights_turned: None,
@@ -218,6 +219,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
 fn neutral_frame(dt: f32) -> Frame {
     Frame {
         inertia: false,
+        pipboy_manual: false,
         crouch_jump: false,
         aim_fade: None,
         stance_fade: None,
@@ -311,6 +313,7 @@ fn pose_frame_with_pipboy_dt(
                 sequence_dt,
                 pipboy_dt,
                 pipboy,
+                check: None,
                 sway: SwayPose::NONE,
                 sights: None,
             },

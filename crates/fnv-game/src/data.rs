@@ -1059,6 +1059,9 @@ pub struct GameData {
     /// The name the player sees (FULL) of every winning record that has one.
     pub full_names: HashMap<FormId, String>,
     pub sigs: HashMap<FormId, [u8; 4]>,
+    /// Lazy cache for [`GameData::forms_of_type`], keyed by form type code, populated on
+    /// first query so repeat `GetLoadedTypeArray` calls avoid scanning all `sigs` [design].
+    forms_by_type_cache: std::sync::RwLock<HashMap<i32, Vec<FormId>>>,
     /// The decoded subrecords of the record types JIP's trait getters read
     /// ([`FIELD_SIGS`]; jip-records.md), enums as their numbers, decoded on first use.
     pub record_fields: RecordFields,
@@ -1128,6 +1131,20 @@ pub struct GameData {
     /// Cells with an owner, the Public place flag or the Off Limits form flag
     /// (`crate::crime::CellDef`).
     pub cells: HashMap<FormId, crate::crime::CellDef>,
+    /// Whether `Data\NVSE\Plugins\hNVSE.ini` enabled `[Main] bMergeRegionLists=1` at
+    /// load time. Read once at load (never re-read after script writes) so script queries
+    /// and world consumers always agree [documented: hNVSE 1.2 (Nexus Mods ID 85748,
+    /// `https://www.nexusmods.com/newvegas/mods/85748`) public changelog and shipped
+    /// `Data\NVSE\Plugins\hNVSE.ini` comments ("Force-merges cell region lists (XCLR
+    /// subrecord in xEdit) during loading"); DLL/PDB/source not consulted].
+    pub hnvse_merge_region_lists: bool,
+    /// Union of `CELL` `XCLR` region FormIDs across load-order overrides for overridden
+    /// exterior cells (overriding plugin first, duplicates removed), populated lazily via
+    /// [`GameData::enable_hnvse_region_merge`] ONLY when `hNVSE.ini` enables
+    /// `[Main] bMergeRegionLists=1` at load time so startup cost is zero when absent or
+    /// disabled [observed: hNVSE 120 on 188TradingPost (`0x000DDF1C`) with a test
+    /// override ESP; design: skipping interior cells and deleted overrides].
+    pub merged_cell_regions: HashMap<FormId, Vec<FormId>>,
     /// XRNK of placed references: the faction rank that owns them (with an XOWN faction).
     pub owner_ranks: HashMap<FormId, i32>,
     pub destructibles: HashMap<FormId, DestructionDef>,
@@ -1893,6 +1910,42 @@ impl GameData {
         Self::build_with(lo, schema, table, functions, refs, false)
     }
 
+    /// Enable `hNVSE.ini` `[Main] bMergeRegionLists=1` merging and compute
+    /// [`GameData::merged_cell_regions`] for overridden exterior `CELL`s.
+    ///
+    /// Called only at load time when `hNVSE.ini` enables merging, so unmodded vanilla
+    /// and disabled loads pay zero startup cost [design].
+    pub fn enable_hnvse_region_merge(&mut self, lo: &LoadOrder, schema: &Schema) {
+        self.hnvse_merge_region_lists = true;
+        self.merged_cell_regions = lo
+            .index
+            .iter()
+            .filter_map(|(&g, defs)| {
+                if defs.len() <= 1 {
+                    return None;
+                }
+                let last = defs.last()?;
+                let win = lo.records[last.plugin as usize][last.ordinal as usize];
+                if &win.header.sig != b"CELL" {
+                    return None;
+                }
+                let regions = fnv_world::audio::cell_regions_merged(lo, schema, g, true);
+                Some((FormId(g), regions.into_iter().map(FormId).collect()))
+            })
+            .collect();
+    }
+
+    /// Read `Data\NVSE\Plugins\hNVSE.ini` bytes once at load time and, only if
+    /// `[Main] bMergeRegionLists=1` is enabled, populate [`GameData::merged_cell_regions`].
+    pub fn load_hnvse_region_merge(&mut self, lo: &LoadOrder, schema: &Schema, ini_bytes: Option<&[u8]>) -> bool {
+        let enabled = ini_bytes
+            .is_some_and(|bytes| fnv_world::audio::parse_hnvse_merge_region_lists(&String::from_utf8_lossy(bytes)));
+        if enabled {
+            self.enable_hnvse_region_merge(lo, schema);
+        }
+        enabled
+    }
+
     /// [`GameData::build`] without its shortcuts, for a test to compare with it
     /// (tests/build_shortcuts.rs, #1732): every record is read and its subrecords copied, the
     /// source compile runs and is put in before the records are read, and units found by
@@ -2018,6 +2071,7 @@ impl GameData {
             form_flags,
             full_names: HashMap::new(),
             sigs: HashMap::new(),
+            forms_by_type_cache: std::sync::RwLock::new(HashMap::new()),
             ini_texts: Vec::new(),
             record_fields,
             scripted_by_cell: BTreeMap::new(),
@@ -2045,6 +2099,8 @@ impl GameData {
             faction_flags: HashMap::new(),
             faction_reputations: HashMap::new(),
             cells: HashMap::new(),
+            hnvse_merge_region_lists: false,
+            merged_cell_regions: HashMap::new(),
             owner_ranks: HashMap::new(),
             destructibles: HashMap::new(),
             weapon_skills: HashMap::new(),
@@ -2512,9 +2568,27 @@ impl GameData {
     }
 
     /// Whether `form` is overridden by at least one plugin after its defining plugin in
-    /// the load order (`IsFormOverridden`).
+    /// the load order.
     pub fn is_form_overridden(&self, form: FormId) -> bool {
         self.form_overrides.get(&form).is_some_and(|v| v.len() > 1)
+    }
+
+    /// Whether `form` is overridden by a plugin loaded after `caller_plugin`
+    /// (`IsFormOverridden` [documented: GECK wiki `IsFormOverridden`, "overridden by a
+    /// plugin lower in the load order than the calling script"]).
+    ///
+    /// Returns `false` when `caller_plugin` is empty or not in `load_order` (runtime
+    /// scripts such as console, `CompileScript`, or Script Runner have no later plugin in
+    /// the load order [observed: `jg_01_form_override_index_edge`, `GetFormOverrideIndex`
+    /// `5` with `IsFormOverridden` `0`]).
+    pub fn is_form_overridden_after(&self, form: FormId, caller_plugin: &str) -> bool {
+        if caller_plugin.is_empty() {
+            return false;
+        }
+        let Some(caller_idx) = self.load_order.iter().position(|l| l.eq_ignore_ascii_case(caller_plugin)) else {
+            return false;
+        };
+        self.form_overrides.get(&form).is_some_and(|v| v.len() > 1 && v.last().copied().is_some_and(|win| usize::from(win) > caller_idx))
     }
 
     /// The load-order index of the winning (last) plugin that defines or overrides
@@ -2564,6 +2638,11 @@ impl GameData {
     /// Fists 1F4, then FalloutNV.esm's WEAP records as the file has them, the last
     /// plugin's last; hypothesis: the low forms' order].
     pub fn forms_of_type(&self, code: i32) -> Vec<FormId> {
+        if let Ok(cache) = self.forms_by_type_cache.read() {
+            if let Some(hit) = cache.get(&code) {
+                return hit.clone();
+            }
+        }
         let mut out: Vec<FormId> = self.sigs.iter().filter(|(_, s)| crate::functions::items::form_type_code(s) == Some(code)).map(|(&f, _)| f).collect();
         out.sort_by_key(|f| {
             if f.0 < 0x800 {
@@ -2575,6 +2654,9 @@ impl GameData {
                 }
             }
         });
+        if let Ok(mut cache) = self.forms_by_type_cache.write() {
+            cache.insert(code, out.clone());
+        }
         out
     }
 

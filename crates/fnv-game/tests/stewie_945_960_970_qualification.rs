@@ -1,9 +1,9 @@
 //! Clean-room end-to-end qualification tests for Stewie's Tweaks version gates
-//! #3179 (941 -> 945), #3183 (945 -> 960), and #3184 (960 -> 970).
+//! #3179 (941 -> 945, promoted), #3183 (945 -> 960, promoted), and #3184 (960 -> 970, promoted).
 //!
 //! Independently authored synthetic records, XML fixtures, and NVSE scripts only
-//! (no game data, no copied mod script text, and no version bump: `GetPluginVersion
-//! "lStewieAl's Tweaks"` remains pinned at `941`).
+//! (no game data and no copied mod script text; `GetPluginVersion "lStewieAl's Tweaks"`
+//! reports `970` while higher versions `#3193` remain unpromoted).
 
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -12,6 +12,7 @@ use fnv_game::{
     cond::{Cmp, Condition, Operand, RunOn},
     data::topic_type,
     game::{menus, Game, GameConfig, RunCtx},
+    nvse_jip12::{ItemMenuView, MenuList},
     tweaks::Tweaks,
     ui_input,
     ui_loading::{self, ALWAYS_LOADED},
@@ -31,10 +32,15 @@ const MANAGER_BASE: u32 = 0x910;
 const MANAGER_REF: u32 = 0x310;
 const CASINO_ID: u32 = 0x920;
 const CHIP_ID: u32 = 0x921;
+const UNTOUCHED_CASINO_ID: u32 = 0x922;
+const REWARD_ITEM_ID: u32 = 0x923;
 const QUEST_ID: u32 = 0x930;
 const GREETING_TOPIC: u32 = 0x931;
 const REWARD_TOPIC: u32 = 0x932;
 const GREETING_INFO: u32 = 0x933;
+const INFO_LIST_ID: u32 = 0x934;
+const TOPIC_LIST_ID: u32 = 0x935;
+const EMPTY_LIST_ID: u32 = 0x936;
 // 8-digit all-decimal bare hex FormIDs (zero A-F digits) to exercise the script
 // compiler's bare hex FormID admission on extender form parameters (#3179).
 const DECIMAL_INFO_HIT: u32 = 0x0016_3183;
@@ -112,9 +118,29 @@ fn fixture() -> Fixture {
         record(b"NPC_", 0, MANAGER_BASE, &[sub(b"EDID", z("OwnedFloorManager")), sub(b"FULL", z("Floor Manager"))]),
     ]
     .concat();
-    let chip = record(b"CHIP", 0, CHIP_ID, &[sub(b"EDID", z("OwnedChip"))]);
+    let chips = [
+        record(b"CHIP", 0, CHIP_ID, &[sub(b"EDID", z("OwnedChip"))]),
+        record(b"CHIP", 0, REWARD_ITEM_ID, &[sub(b"EDID", z("OwnedRewardChip"))]),
+    ]
+    .concat();
     let csno_data = [f32b(0.5), f32b(1.5), u32s(&[1; 7]), u32s(&[4, 1000, CHIP_ID, QUEST_ID, 0])].concat();
-    let csno = record(b"CSNO", 0, CASINO_ID, &[sub(b"EDID", z("OwnedCasino")), sub(b"FULL", z("Owned Casino")), sub(b"DATA", csno_data)]);
+    let untouched_csno_data = [f32b(0.5), f32b(1.5), u32s(&[1; 7]), u32s(&[4, 5000, REWARD_ITEM_ID, QUEST_ID, 0])].concat();
+    let csnos = [
+        record(b"CSNO", 0, CASINO_ID, &[sub(b"EDID", z("OwnedCasino")), sub(b"FULL", z("Owned Casino")), sub(b"DATA", csno_data)]),
+        record(
+            b"CSNO",
+            0,
+            UNTOUCHED_CASINO_ID,
+            &[sub(b"EDID", z("UntouchedCasino")), sub(b"FULL", z("Untouched Casino")), sub(b"DATA", untouched_csno_data)],
+        ),
+    ]
+    .concat();
+    let flsts = [
+        record(b"FLST", 0, INFO_LIST_ID, &[sub(b"EDID", z("QualInfoList")), sub(b"LNAM", u32b(DECIMAL_INFO_HIT))]),
+        record(b"FLST", 0, TOPIC_LIST_ID, &[sub(b"EDID", z("QualTopicList")), sub(b"LNAM", u32b(REWARD_TOPIC))]),
+        record(b"FLST", 0, EMPTY_LIST_ID, &[sub(b"EDID", z("QualEmptyList"))]),
+    ]
+    .concat();
     let qust = record(b"QUST", 0, QUEST_ID, &[sub(b"EDID", z("OwnedCasinoQuest")), sub(b"DATA", [vec![1, 50, 0, 0], f32b(0.0)].concat())]);
     let dials = [
         topic_rec(
@@ -161,6 +187,16 @@ fn fixture() -> Fixture {
             "QualOnBtnUDF",
             "scn QualOnBtnUDF\nint iBtn\nBegin Function {iBtn}\n  set QualBtnCount to QualBtnCount + 1\n  set QualBtnSum to QualBtnSum + iBtn\nEnd\n",
         ),
+        udf_rec(
+            0x953,
+            "QualCasinoCloseUDF",
+            "scn QualCasinoCloseUDF\nint iMenu\nint iLevel\nint iMask\nBegin Function {iMenu}\n  let iLevel := GetCasinoWinningsLevel OwnedCasino\n  let iMask := PlayerREF.AuxVarGetFlt \"*_qual_close_mask\"\n  let iMask := SetBit iMask (iLevel - 1) 0\n  if eval GetBit iMask 0 && iLevel > 1\n    PlayerREF.AddItem OwnedChip 1\n    let iMask := SetBit iMask 0 0\n  endif\n  if eval GetBit iMask 1 && iLevel > 2\n    PlayerREF.AddItemAlt OwnedRewardChip 1 65 0 0\n    let iMask := SetBit iMask 1 0\n  endif\n  PlayerREF.AuxVarSetFlt \"*_qual_close_mask\" iMask\n  PlayerREF.AuxVarSetFlt \"*_qual_close_menus\" ((PlayerREF.AuxVarGetFlt \"*_qual_close_menus\") + iMenu)\nEnd\n",
+        ),
+        udf_rec(
+            0x954,
+            "QualCasinoDialogUDF",
+            "scn QualCasinoDialogUDF\nref rInfo\nint iIdx\nint iLevel\nint iMask\narray_var aSpeakers\nBegin Function {rInfo}\n  let aSpeakers := Ar_List OwnedManagerREF\n  let iIdx := Ar_Find this aSpeakers\n  let aSpeakers := Ar_Null\n  if eval iIdx == 0\n    let iLevel := GetCasinoWinningsLevel OwnedCasino\n    let iMask := PlayerREF.AuxVarGetFlt \"*_qual_dlg_mask\"\n    let iMask := SetBit iMask (iLevel - 1) 0\n    if eval GetBit iMask 0 && iLevel > 1\n      PlayerREF.AddItem OwnedChip 2\n      let iMask := SetBit iMask 0 0\n    endif\n    if eval GetBit iMask 1 && iLevel > 2\n      PlayerREF.AddItemAlt OwnedRewardChip 1 80 0 0\n      let iMask := SetBit iMask 1 0\n    endif\n    PlayerREF.AuxVarSetFlt \"*_qual_dlg_mask\" iMask\n    PlayerREF.AuxVarSetFlt \"*_qual_dlg_level\" iLevel\n    PlayerREF.AuxVarSetRef \"*_qual_dlg_arg\" rInfo\n  endif\nEnd\n",
+        ),
     ]
     .concat();
     let achr = record(b"ACHR", 0, MANAGER_REF, &[sub(b"EDID", z("OwnedManagerREF")), sub(b"NAME", u32b(MANAGER_BASE))]);
@@ -173,8 +209,9 @@ fn fixture() -> Fixture {
         top(b"GLOB", &globs),
         top(b"SCPT", &scripts),
         top(b"NPC_", &npcs),
-        top(b"CHIP", &chip),
-        top(b"CSNO", &csno),
+        top(b"CHIP", &chips),
+        top(b"CSNO", &csnos),
+        top(b"FLST", &flsts),
         top(b"QUST", &qust),
         top(b"DIAL", &dials),
         top(b"CELL", &cells),
@@ -190,6 +227,8 @@ fn fixture() -> Fixture {
     let forms = FormStore::build(&lo, &schema);
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, FunctionTable::load(&funcs).unwrap(), &json, &refs);
+    assert_eq!(data.source_units.len(), 5, "all five synthetic UDFs must be admitted from SCTX: {:?}", data.source_units);
+    assert!(data.source_units.iter().all(|u| u.error.is_none()), "source compile errors: {:?}", data.source_units);
     Fixture { data, forms, refs }
 }
 
@@ -274,8 +313,8 @@ fn gate_945_casino_menu_close_decimal_info_dialog_topic_and_no_casino_bans() {
     let f = fixture();
     let mut g = new_game(&f);
 
-    // Version remains pinned at 941 until original-game bNoCasinoBans capture clears #3179.
-    assert_eq!(num(&mut g, r#"GetPluginVersion "lStewieAl's Tweaks""#), 941.0);
+    // Version promoted from 960 -> 970 after #3184 qualification; higher gates (#3193) remain held.
+    assert_eq!(num(&mut g, r#"GetPluginVersion "lStewieAl's Tweaks""#), 970.0);
 
     // Register SetOnMenuCloseEventHandler for documented casino menu codes 1080/1081/1082
     // and SetOnDialogTopicEventHandler using an 8-digit ALL-DECIMAL bare hex FormID (`00163183`).
@@ -352,10 +391,192 @@ fn gate_945_casino_menu_close_decimal_info_dialog_topic_and_no_casino_bans() {
 }
 
 #[test]
+fn gate_945_casino_rewards_fix_contract_end_to_end() {
+    let f = fixture();
+    let mut g = new_game(&f);
+
+    // 1. Version guard contract: 945, 960, and 970 pass while unpromoted 975 stays blocked.
+    let guard_945 = run(
+        &mut g,
+        r#"
+        if eval GetNVSEVersion < 6 || (GetNVSEVersion == 6 && GetNVSERevision < 4)
+            SetFunctionValue 0
+            return
+        endif
+        if GetPluginVersion "JohnnyGuitarNVSE" < 511
+            SetFunctionValue 0
+            return
+        endif
+        if GetPluginVersion "lStewieAl's Tweaks" < 945
+            SetFunctionValue 0
+            return
+        endif
+        SetFunctionValue 1
+        "#,
+    );
+    assert_eq!(guard_945, XVal::Num(1.0), "Casino Rewards Fix 1.1 >= 945 guard must pass");
+    let guard_960 = run(
+        &mut g,
+        r#"
+        if GetPluginVersion "lStewieAl's Tweaks" < 960
+            SetFunctionValue 0
+            return
+        endif
+        SetFunctionValue 1
+        "#,
+    );
+    assert_eq!(guard_960, XVal::Num(1.0), "960 gate must pass after #3183 promotion");
+    let guard_970 = run(
+        &mut g,
+        r#"
+        if GetPluginVersion "lStewieAl's Tweaks" < 970
+            SetFunctionValue 0
+            return
+        endif
+        SetFunctionValue 1
+        "#,
+    );
+    assert_eq!(guard_970, XVal::Num(1.0), "970 gate must pass after #3184 promotion");
+    let guard_975 = run(
+        &mut g,
+        r#"
+        if GetPluginVersion "lStewieAl's Tweaks" < 975
+            SetFunctionValue 0
+            return
+        endif
+        SetFunctionValue 1
+        "#,
+    );
+    assert_eq!(guard_975, XVal::Num(0.0), "975 gate must remain blocked until #3193");
+
+    // 2. Register menu-close (1080/1081/1082) and dialog-topic handlers (8-digit all-decimal
+    //    INFO FormID, DIAL topic, FLST INFO list, FLST DIAL list, and empty-FLST wildcard).
+    run(
+        &mut g,
+        r#"
+        PlayerREF.AuxVarSetFlt "*_qual_close_mask" 7
+        PlayerREF.AuxVarSetFlt "*_qual_dlg_mask" 7
+        SetOnMenuCloseEventHandler QualCasinoCloseUDF 1 1080
+        SetOnMenuCloseEventHandler QualCasinoCloseUDF 1 1081
+        SetOnMenuCloseEventHandler QualCasinoCloseUDF 1 1082
+        SetOnDialogTopicEventHandler QualCasinoDialogUDF 1 00163183
+        SetOnDialogTopicEventHandler (begin function {ref rArg}
+            PlayerREF.AuxVarSetRef "*qual_flst_info" rArg
+        end) 1 QualInfoList
+        SetOnDialogTopicEventHandler (begin function {ref rArg}
+            PlayerREF.AuxVarSetRef "*qual_flst_topic" rArg
+        end) 1 QualTopicList
+        SetOnDialogTopicEventHandler (begin function {ref rArg}
+            PlayerREF.AuxVarSetRef "*qual_flst_wild" rArg
+            PlayerREF.AuxVarSetFlt "*qual_flst_wild_n" ((PlayerREF.AuxVarGetFlt "*qual_flst_wild_n") + 1)
+        end) 1 QualEmptyList
+        "#,
+    );
+
+    // 3. SetCasinoWinningsLevel (#3474/#3490): untouched casino is a no-op; tracked casino
+    //    writes level * max_winnings / 4 and exposes 4 -> 3 when bNoCasinoBans is enabled.
+    run(&mut g, "SetCasinoWinningsLevel UntouchedCasino 3");
+    assert_eq!(num(&mut g, "GetCasinoWinnings UntouchedCasino"), 0.0);
+    assert_eq!(num(&mut g, "GetCasinoWinningsLevel UntouchedCasino"), 0.0);
+
+    casino::add_earnings(&mut g, FormId(CASINO_ID), 1000, 1000);
+    run(&mut g, "SetCasinoWinningsLevel OwnedCasino 2");
+    assert_eq!(num(&mut g, "GetCasinoWinnings OwnedCasino"), 500.0);
+    assert_eq!(num(&mut g, "GetCasinoWinningsLevel OwnedCasino"), 2.0);
+    run(&mut g, "SetCasinoWinningsLevel OwnedCasino 4");
+    assert_eq!(num(&mut g, "GetCasinoWinnings OwnedCasino"), 1000.0);
+
+    // Vanilla default (bNoCasinoBans = false) still reports 4.
+    assert!(!g.tweaks.no_casino_bans);
+    assert_eq!(num(&mut g, "GetCasinoWinningsLevel OwnedCasino"), 4.0);
+    assert_eq!(num(&mut g, "GetCasinoWinningStage OwnedCasino"), 4.0);
+
+    // Enable bNoCasinoBans: GetCasinoWinningsLevel / GetCasinoWinningStage report 3 at max.
+    g.tweaks.no_casino_bans = true;
+    assert_eq!(num(&mut g, "GetCasinoWinningsLevel OwnedCasino"), 3.0);
+    assert_eq!(num(&mut g, "GetCasinoWinningStage OwnedCasino"), 3.0);
+
+    // 4. Close all three casino menus (1080/1081/1082) + unrelated Caravan (1083) control.
+    for code in [fnv_game::slots::MENU_CODE, fnv_game::blackjack::MENU_CODE, fnv_game::roulette::MENU_CODE] {
+        g.open_menu(code);
+        assert_eq!(g.close_menu(), Some(code));
+    }
+    g.open_menu(fnv_game::caravan::MENU_CODE);
+    assert_eq!(g.close_menu(), Some(fnv_game::caravan::MENU_CODE));
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetFlt "*_qual_close_menus""#), f64::from(1080 + 1081 + 1082));
+    // Bit 2 cleared by iLevel - 1 = 2; bits 0 & 1 awarded once and cleared (final mask = 0).
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetFlt "*_qual_close_mask""#), 0.0);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, FormId(CHIP_ID)).unwrap(), 1);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, FormId(REWARD_ITEM_ID)).unwrap(), 1);
+
+    // 5. Speak floor-manager INFO 0x00163183 and verify INFO, FLST INFO, FLST DIAL, and empty FLST wildcard.
+    g.start_dialogue(FormId(MANAGER_REF), None).unwrap();
+    for _ in 0..20_000 {
+        if g.dialogue.as_ref().is_none_or(|c| !c.choices.is_empty()) {
+            break;
+        }
+        g.tick();
+    }
+    let idx = g
+        .dialogue_choices()
+        .iter()
+        .position(|c| c.topic == FormId(REWARD_TOPIC))
+        .expect("reward topic offered");
+    assert_eq!(g.choose(idx).unwrap(), FormId(DECIMAL_INFO_HIT));
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetFlt "*_qual_dlg_level""#), 3.0);
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetFlt "*_qual_dlg_mask""#), 0.0);
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetRef "*_qual_dlg_arg""#), f64::from(DECIMAL_INFO_HIT));
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetRef "*qual_flst_info""#), f64::from(DECIMAL_INFO_HIT));
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetRef "*qual_flst_topic""#), f64::from(REWARD_TOPIC));
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetRef "*qual_flst_wild""#), f64::from(REWARD_TOPIC));
+    // Greeting + reward line = 2 wildcard hits.
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetFlt "*qual_flst_wild_n""#), 2.0);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, FormId(CHIP_ID)).unwrap(), 3);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, FormId(REWARD_ITEM_ID)).unwrap(), 2);
+}
+
+#[test]
 fn gate_960_live_stewval_pipboy_mode_and_menu_search_bar_offsets() {
     let f = fixture();
     let mut g = new_game(&f);
-    assert_eq!(num(&mut g, r#"GetPluginVersion "lStewieAl's Tweaks""#), 941.0);
+    assert_eq!(num(&mut g, r#"GetPluginVersion "lStewieAl's Tweaks""#), 970.0);
+
+    // 1. Clean-room Pip-Boy UI Tweaks & Quality of Life ESPless `< 960` startup gates pass
+    //    and `< 970` passes while `< 975` remains blocked (#3184 promoted; #3193 still held).
+    let pipboy_ui_tweaks_guard = run(
+        &mut g,
+        r#"
+        if GetNVSEVersionFull < 6.30
+            SetFunctionValue 0
+            return
+        endif
+        if GetPluginVersion "lStewieAl's Tweaks" < 960
+            SetFunctionValue 0
+            return
+        endif
+        SetFunctionValue 1
+        "#,
+    );
+    assert_eq!(pipboy_ui_tweaks_guard, XVal::Num(1.0), "Pip-Boy UI Tweaks >= 960 gate must pass");
+    let qol_espless_guard = run(
+        &mut g,
+        r#"
+        if GetPluginVersion "lStewieAl's Tweaks" < 960
+            SetFunctionValue 0
+            return
+        endif
+        if GetPluginVersion "lStewieAl's Tweaks" < 970
+            SetFunctionValue 2
+            return
+        endif
+        if GetPluginVersion "lStewieAl's Tweaks" < 975
+            SetFunctionValue 3
+            return
+        endif
+        SetFunctionValue 4
+        "#,
+    );
+    assert_eq!(qol_espless_guard, XVal::Num(3.0), "960 and 970 pass while 975 stays blocked");
 
     // Seed a conflicting INI file to prove live bound engine settings override stale INI
     // for mapped keys (including bArmorConditionLabel) while unrepresented keys
@@ -437,10 +658,56 @@ fn gate_960_live_stewval_pipboy_mode_and_menu_search_bar_offsets() {
 }
 
 #[test]
+fn gate_960_quality_of_life_espless_pipboy_light_and_menu_close_contract() {
+    let f = fixture();
+    let mut g = new_game(&f);
+
+    // 1. Quality of Life ESPless `< 960` guard passes; `< 970` remains blocked.
+    let guard = run(
+        &mut g,
+        r#"
+        if GetPluginVersion "lStewieAl's Tweaks" < 960
+            SetFunctionValue 0
+            return
+        endif
+        SetFunctionValue 1
+        "#,
+    );
+    assert_eq!(guard, XVal::Num(1.0));
+
+    // 2. Even with no `nvse_stewie_tweaks.ini` file on disk, bound NVForever settings
+    //    report `bKeepPipboyLightOnCellChange:Tweaks == 1` via StewieGetValue/StewVal.
+    g.bind_stewie_stat_settings(&Tweaks::default());
+    assert_eq!(num(&mut g, r#"StewieGetValue "bKeepPipboyLightOnCellChange:Tweaks""#), 1.0);
+    assert_eq!(num(&mut g, r#"StewVal "bKeepPipboyLightOnCellChange:Tweaks""#), 1.0);
+
+    // 3. Register a menu-close handler for InventoryMenu (1002) that checks GetPipBoyMode
+    //    and calls TogglePipBoyLight cleanly (matching Quality of Life ESPless's consumers).
+    run(
+        &mut g,
+        r#"
+        SetOnMenuCloseEventHandler (begin function {int iMenu}
+            PlayerREF.AuxVarSetFlt "*qol_closed_menu" iMenu
+            PlayerREF.AuxVarSetFlt "*qol_pb_mode_at_close" (GetPipBoyMode)
+            TogglePipBoyLight
+        end) 1 1002
+        "#,
+    );
+
+    assert_eq!(num(&mut g, "GetPipBoyMode"), 0.0);
+    g.open_menu(menus::INVENTORY);
+    assert_eq!(num(&mut g, "GetPipBoyMode"), 3.0);
+    assert!(g.engine_menu_closed(menus::INVENTORY));
+    assert_eq!(num(&mut g, "GetPipBoyMode"), 0.0);
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetFlt "*qol_closed_menu""#), f64::from(menus::INVENTORY));
+    assert_eq!(num(&mut g, r#"PlayerREF.AuxVarGetFlt "*qol_pb_mode_at_close""#), 0.0);
+}
+
+#[test]
 fn gate_970_barter_container_open_click_wildcards_and_key_button_events() {
     let f = fixture();
     let mut g = new_game(&f);
-    assert_eq!(num(&mut g, r#"GetPluginVersion "lStewieAl's Tweaks""#), 941.0);
+    assert_eq!(num(&mut g, r#"GetPluginVersion "lStewieAl's Tweaks""#), 970.0);
 
     let src = pipboy_and_trade_ui();
     let barter = g.ui_tree.load_menu(&src, "menus\\barter_menu.xml").unwrap();
@@ -526,4 +793,236 @@ fn gate_970_barter_container_open_click_wildcards_and_key_button_events() {
     }
     assert_eq!(glob(&g, G_BTN_COUNT), 2.0);
     assert_eq!(glob(&g, G_BTN_SUM), 12.0);
+
+    // Live StewVal/StewieGetValue for Barter Categories Icons' synchronized-category keys
+    // and 9.65-9.70 settings at the promoted 970 gate (#3184).
+    let bound = Tweaks {
+        sync_categories: true,
+        prevent_switch_when_emptying_category: true,
+        vendor_lists_both: true,
+        ..Default::default()
+    };
+    g.bind_stewie_stat_settings(&bound);
+    assert_eq!(num(&mut g, r#"GetPluginVersion "lStewieAl's Tweaks""#), 970.0);
+    for fn_name in ["StewVal", "StewieGetValue"] {
+        assert_eq!(num(&mut g, &format!(r#"{fn_name} "bSynchronizeContainerCategories:Tweaks""#)), 1.0);
+        assert_eq!(num(&mut g, &format!(r#"{fn_name} "bPreventSwitchWhenEmptyingCategory:Synchronized Container Categories""#)), 1.0);
+        assert_eq!(num(&mut g, &format!(r#"{fn_name} "bBarterCheckActorBuySellFlags:Tweaks""#)), 1.0);
+        assert_eq!(num(&mut g, &format!(r#"{fn_name} "bRestoreLockedDoorSound:Tweaks""#)), 1.0);
+    }
+}
+
+#[test]
+fn gate_970_barter_categories_icons_contract_end_to_end() {
+    let f = fixture();
+    let mut g = new_game(&f);
+
+    // 1. Clean-room Barter Categories Icons startup gate contract:
+    //    xNVSE >= 6.42, JIP LN NVSE >= 57.30, Stewie's Tweaks >= 970 pass; >= 975 stays blocked.
+    let guard = run(
+        &mut g,
+        r#"
+        if GetNVSEVersionFull < 6.42
+            SetFunctionValue 0
+            return
+        endif
+        if GetPluginVersion "JIP LN NVSE" < 57.30
+            SetFunctionValue 0
+            return
+        endif
+        if GetPluginVersion "lStewieAl's Tweaks" < 970
+            SetFunctionValue 0
+            return
+        endif
+        if GetPluginVersion "lStewieAl's Tweaks" < 975
+            SetFunctionValue 1
+            return
+        endif
+        SetFunctionValue 2
+        "#,
+    );
+    assert_eq!(guard, XVal::Num(1.0), "Barter Categories Icons >= 970 gate must pass while 975 stays blocked");
+
+    // 2. Load synthetic BarterMenu (1053) and ContainerMenu (1008) XML trees plus a synthetic
+    //    injectable category strip fragment; exercise InjectUIXML, IsComponentLoaded,
+    //    UnloadUIComponent, SetOnMenuClickEventHandler on full nested paths, GetMenuItemFilter,
+    //    ClickMenuButton multi-step clicks, and CallWhile + IsKeyPressed/IsButtonPressed.
+    let mut src = MemSource::default();
+    for (i, name) in ALWAYS_LOADED.iter().enumerate() {
+        src = src.with(
+            &format!("menus/added/{i}.xml"),
+            &format!(r#"<menu name="{name}"><class>&{name};</class></menu>"#),
+        );
+    }
+    src = src
+        .with(
+            "menus/barter_menu.xml",
+            r#"<menu name="BarterMenu">
+                <class>&BarterMenu;</class>
+                <_ActiveCategoryID>100</_ActiveCategoryID>
+                <_TitleClicks>0</_TitleClicks>
+                <rect name="NOGLOW_BRANCH">
+                    <rect name="BM_ItemsRect">
+                        <x>0</x><y>0</y><width>320</width><height>80</height>
+                        <rect name="BM_Items_LeftFilterArrow"><x>0</x><y>0</y><width>16</width><height>16</height></rect>
+                        <hotrect name="BM_ItemsTitle">
+                            <id>1</id><target>1</target>
+                            <x>20</x><y>0</y><width>120</width><height>20</height>
+                        </hotrect>
+                    </rect>
+                </rect>
+            </menu>"#,
+        )
+        .with(
+            "menus/container_menu.xml",
+            r#"<menu name="ContainerMenu">
+                <class>&ContainerMenu;</class>
+                <_ActiveCategoryID>100</_ActiveCategoryID>
+                <_TitleClicks>0</_TitleClicks>
+                <rect name="NOGLOW_BRANCH">
+                    <rect name="CM_ItemsRect">
+                        <x>0</x><y>0</y><width>320</width><height>80</height>
+                        <rect name="CM_Items_LeftFilterArrow"><x>0</x><y>0</y><width>16</width><height>16</height></rect>
+                        <hotrect name="CM_ItemsTitle">
+                            <id>1</id><target>1</target>
+                            <x>20</x><y>0</y><width>120</width><height>20</height>
+                        </hotrect>
+                    </rect>
+                </rect>
+            </menu>"#,
+        )
+        .with(
+            "menus/qual_categories/strip.xml",
+            r#"<rect name="BarterCategories">
+                <x>0</x><y>24</y><width>200</width><height>40</height>
+                <hotrect name="BC_CategoryAll">
+                    <id>100</id><target>1</target>
+                    <x>0</x><y>0</y><width>30</width><height>30</height>
+                </hotrect>
+                <hotrect name="BC_CategoryWeapons">
+                    <id>101</id><target>1</target>
+                    <x>40</x><y>0</y><width>30</width><height>30</height>
+                </hotrect>
+            </rect>"#,
+        );
+    let barter = g.ui_tree.load_menu(&src, "menus\\barter_menu.xml").expect("BarterMenu loaded");
+    let container = g.ui_tree.load_menu(&src, "menus\\container_menu.xml").expect("ContainerMenu loaded");
+    g.ui_tree.update();
+    g.ui_files = Some(Box::new(src));
+
+    // 3. Register menu-open handlers (1053 & 1008) that unload the default arrow, inject the
+    //    category strip, and update _ActiveCategoryID; register click handlers for injected
+    //    category buttons (computing steps from GetMenuItemFilter and calling ClickMenuButton)
+    //    and title clicks; register OnKeyDown (203/205/30/32) + OnButtonDown (4/8) with
+    //    CallWhile + IsKeyPressed/IsButtonPressed.
+    run(
+        &mut g,
+        r#"
+        SetOnMenuOpenEventHandler (Begin Function {int iMenu}
+            if iMenu == 1053
+                UnloadUIComponent "BarterMenu/NOGLOW_BRANCH/BM_ItemsRect/BM_Items_LeftFilterArrow"
+                InjectUIXML "BarterMenu/NOGLOW_BRANCH/BM_ItemsRect" "data/menus/qual_categories/strip.xml"
+                SetUIFloatAlt "BarterMenu/_ActiveCategoryID" 100
+            elseif iMenu == 1008
+                UnloadUIComponent "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/CM_Items_LeftFilterArrow"
+                InjectUIXML "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect" "data/menus/qual_categories/strip.xml"
+                SetUIFloatAlt "ContainerMenu/_ActiveCategoryID" 100
+            endif
+        End) 1 1053
+        SetOnMenuOpenEventHandler (Begin Function {int iMenu}
+            if iMenu == 1008
+                UnloadUIComponent "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/CM_Items_LeftFilterArrow"
+                InjectUIXML "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect" "data/menus/qual_categories/strip.xml"
+                SetUIFloatAlt "ContainerMenu/_ActiveCategoryID" 100
+            endif
+        End) 1 1008
+        SetOnMenuClickEventHandler (Begin Function {int iMenu, int iTile, string_var sName}
+            ModUIFloat "BarterMenu/_TitleClicks" 1
+        End) 1 "BarterMenu/NOGLOW_BRANCH/BM_ItemsRect/BM_ItemsTitle"
+        SetOnMenuClickEventHandler (Begin Function {int iMenu, int iTile, string_var sName}
+            ModUIFloat "ContainerMenu/_TitleClicks" 1
+        End) 1 "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/CM_ItemsTitle"
+        SetOnMenuClickEventHandler (Begin Function {int iMenu, int iTile, string_var sName}
+            let int cur := GetMenuItemFilter iMenu 0
+            let int steps := 6 - cur + iTile - 100
+            if iMenu == 1053
+                ClickMenuButton "BarterMenu/NOGLOW_BRANCH/BM_ItemsRect/BM_ItemsTitle" steps
+                SetUIFloatAlt "BarterMenu/_ActiveCategoryID" iTile
+            elseif iMenu == 1008
+                ClickMenuButton "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/CM_ItemsTitle" steps
+                SetUIFloatAlt "ContainerMenu/_ActiveCategoryID" iTile
+            endif
+        End) 1 "BarterMenu/NOGLOW_BRANCH/BM_ItemsRect/BarterCategories/BC_CategoryWeapons"
+        SetOnMenuClickEventHandler (Begin Function {int iMenu, int iTile, string_var sName}
+            let int cur := GetMenuItemFilter iMenu 0
+            let int steps := 6 - cur + iTile - 100
+            ClickMenuButton "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/CM_ItemsTitle" steps
+            SetUIFloatAlt "ContainerMenu/_ActiveCategoryID" iTile
+        End) 1 "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/BarterCategories/BC_CategoryWeapons"
+        let ref fnSync := (Begin Function {}
+            let int m := GetActiveMenuMode
+            if m == 1053
+                let int f := GetMenuItemFilter m
+                SetUIFloatAlt "BarterMenu/_ActiveCategoryID" (f + 100)
+            elseif m == 1008
+                let int f := GetMenuItemFilter m
+                SetUIFloatAlt "ContainerMenu/_ActiveCategoryID" (f + 100)
+            endif
+        End)
+        let ref fnHeld := (Begin Function {int iCode}
+            CallWhile fnSync ({} => IsKeyPressed iCode == 1 || IsButtonPressed iCode == 1) 1
+        End)
+        SetEventHandler "OnKeyDown:203" fnHeld
+        SetEventHandler "OnKeyDown:205" fnHeld
+        SetEventHandler "OnKeyDown:30" fnHeld
+        SetEventHandler "OnKeyDown:32" fnHeld
+        SetEventHandler "OnButtonDown:4" fnHeld
+        SetEventHandler "OnButtonDown:8" fnHeld
+        "#,
+    );
+
+    // 4. Open BarterMenu (1053): arrow unloaded, injected category tile present,
+    //    clicking BC_CategoryWeapons (id 101) with filter 0 issues 6 - 0 + 1 = 7 ClickMenuButton
+    //    clicks on BM_ItemsTitle and updates _ActiveCategoryID to 101.
+    g.open_menu(menus::BARTER);
+    g.set_item_menu_view(menus::BARTER, Some(ItemMenuView { filter: [0, 0], lists: [MenuList::default(), MenuList::default()] }));
+    assert_eq!(num(&mut g, r#"IsComponentLoaded "BarterMenu/NOGLOW_BRANCH/BM_ItemsRect/BM_Items_LeftFilterArrow""#), 0.0);
+    assert_eq!(num(&mut g, r#"IsComponentLoaded "BarterMenu/NOGLOW_BRANCH/BM_ItemsRect/BarterCategories/BC_CategoryWeapons""#), 1.0);
+    g.ui_tree.update();
+    ui_input::step(&mut g, &[barter], &Input { at: Some((55.0, 35.0)), press: true, ..Default::default() }, &no_measure);
+    ui_input::step(&mut g, &[barter], &Input::default(), &no_measure);
+    assert_eq!(g.ui_tree.get_float("BarterMenu/_ActiveCategoryID"), Some(101.0));
+    assert_eq!(g.ui_tree.get_float("BarterMenu/_TitleClicks"), Some(7.0), "ClickMenuButton must fire all 7 category steps");
+
+    // 5. Hold ArrowRight (205) while filter changes to 3: OnKeyDown queues CallWhile polling
+    //    IsKeyPressed 205 and updates BarterMenu/_ActiveCategoryID to 103.
+    g.set_item_menu_view(menus::BARTER, Some(ItemMenuView { filter: [3, 3], lists: [MenuList::default(), MenuList::default()] }));
+    g.input.held.insert(205);
+    g.tick();
+    g.tick();
+    assert_eq!(g.ui_tree.get_float("BarterMenu/_ActiveCategoryID"), Some(103.0));
+    g.input.held.remove(&205);
+    g.tick();
+    g.close_menu();
+
+    // 6. Open ContainerMenu (1008): arrow unloaded, injected tile clickable, and D-pad right (8)
+    //    triggers CallWhile polling IsButtonPressed 8 to update ContainerMenu/_ActiveCategoryID.
+    g.open_menu(1008);
+    g.set_item_menu_view(1008, Some(ItemMenuView { filter: [2, 2], lists: [MenuList::default(), MenuList::default()] }));
+    assert_eq!(num(&mut g, r#"IsComponentLoaded "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/CM_Items_LeftFilterArrow""#), 0.0);
+    assert_eq!(num(&mut g, r#"IsComponentLoaded "ContainerMenu/NOGLOW_BRANCH/CM_ItemsRect/BarterCategories/BC_CategoryWeapons""#), 1.0);
+    g.ui_tree.update();
+    ui_input::step(&mut g, &[container], &Input { at: Some((55.0, 35.0)), press: true, ..Default::default() }, &no_measure);
+    ui_input::step(&mut g, &[container], &Input::default(), &no_measure);
+    assert_eq!(g.ui_tree.get_float("ContainerMenu/_ActiveCategoryID"), Some(101.0));
+    assert_eq!(g.ui_tree.get_float("ContainerMenu/_TitleClicks"), Some(5.0), "6 - 2 + 1 = 5 steps");
+
+    g.set_item_menu_view(1008, Some(ItemMenuView { filter: [4, 4], lists: [MenuList::default(), MenuList::default()] }));
+    g.jip2.told.pad.buttons = 8;
+    g.tick();
+    g.tick();
+    assert_eq!(g.ui_tree.get_float("ContainerMenu/_ActiveCategoryID"), Some(104.0));
+    g.jip2.told.pad.buttons = 0;
+    g.tick();
+    g.close_menu();
 }

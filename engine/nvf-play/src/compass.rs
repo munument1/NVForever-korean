@@ -21,7 +21,7 @@
 //!   list 5 item 12 asked for a range by Perception (Perception × 2048 until #2348); the
 //!   fixed range follows the original instead (docs/owner-review.md).
 //! - **Discovery**: the Pip-Boy's DATA page notes the markers the player comes within the
-//!   radius of (`crate::pipboy::data`); each new one shows "You have discovered" over its
+//!   radius of (`crate::pipboy::data`); each new one shows "Place found" over its
 //!   name where quests are announced (`crate::quest_messages`), and gives the player
 //!   `iXPRewardDiscoverMapMarker` experience [observed: 10 in FalloutNV.esm, and "+10 XP"
 //!   on the owner's screenshot]. A save keeps the markers found.
@@ -56,7 +56,7 @@
 //!   and in whole units, they stepped while the player turned or the actors walked,
 //!   where the original's glide, the owner's play of 2026-10-29].
 
-use crate::hud::{CompassMarks, COMPASS_HEADING, STRIP};
+use crate::hud::{CompassMarks, CompassTicks, COMPASS_HEADING, STRIP};
 use fnv_game::quest_targets::{DoorGraph, Place as QuestPlace};
 use crate::interface::{amber, at, bc_supported, texture, u};
 use crate::phys::PhysState;
@@ -110,28 +110,21 @@ pub const HEIGHT_STEP: f32 = 256.0;
 /// The bar: its size, and its gap from the picture's box [design].
 const RISE_BAR: Vec2 = Vec2::new(12.0, 3.0);
 const RISE_GAP: f32 = 2.0;
-/// The tick (a 32-texel picture, its bar at texel 9 [observed: hud.md §14.5]) drawn this
-/// size, its bar's middle on the bearing [design: the size fitted to the owner's
-/// screenshots, hud.md §11].
-const TICK_SIZE: f32 = 26.0;
+/// The tick's bar is at texel 9 of its 32-texel picture [observed: hud.md §14.5]; its
+/// middle stands on the bearing.
 const TICK_MIDDLE: f32 = 9.0 / 32.0;
 /// The original's actor ticks in the compass window: their group at y 10 [observed: hud.md
 /// §14.4, read from the original], each tick at y -10 in it, 32 x 32 [documented:
-/// `menus\prefabs\hudtemplates.xml`, `compass_npc_icon`].
+/// `menus\prefabs\hudtemplates.xml`, `compass_npc_icon`]. Drawn in that box, a texel a
+/// unit: the bar's width and end agree with a frame of the original (hud.md §11).
 const NPC_GROUP_Y: f32 = 10.0;
 const NPC_ICON_Y: f32 = -10.0;
-const NPC_ICON_SIZE: f32 = 32.0;
-/// The tick picture's bar ends this many of its 32 texel rows down [hypothesis: #3310,
-/// hud.md §11: on the player's screenshot the hand-built bar's fade and solid end span
-/// about 18 units of a 26-unit box, 22 texels, as the corner bars' `hud_tick_mark.dds`'s
-/// 22-row block].
-const TICK_BAR_ROWS: f32 = 22.0;
-/// Where the bar ends in the window: the file's box, the picture a texel a unit in it
-/// [hypothesis: hud.md §11, observer check 261].
-const TICK_BAR_END: f32 = NPC_GROUP_Y + NPC_ICON_Y + TICK_BAR_ROWS * NPC_ICON_SIZE / 32.0;
-/// The drawn tick's top: its bar ends where the original's does (#3310). Until #3310 it
-/// stood at 9, the bar ending on the strip's upper line, 4.9 units too low.
-const TICK_TOP: f32 = TICK_BAR_END - TICK_BAR_ROWS * TICK_SIZE / 32.0;
+const TICK_SIZE: f32 = 32.0;
+const TICK_TOP: f32 = NPC_GROUP_Y + NPC_ICON_Y;
+/// The bar is whole to the end of texel row 26 and weaker by half or more from there
+/// [observed: `glow_hud_tick_mark.dds` from `Fallout - Textures2.bsa`, decoded; hud.md
+/// §11], so its end reads 27 rows down.
+const TICK_BAR_ROWS: f32 = 27.0;
 /// The triangle (a 64-texel picture, the triangle's middle at texel 19, 15) drawn this
 /// size, its middle this far down the window.
 const LANDMARK_SIZE: f32 = 38.0;
@@ -327,7 +320,7 @@ impl Plugin for CompassPlugin {
             .init_resource::<CompassRise>()
             .init_resource::<CompassNear>()
             .add_systems(Update, place.after(PlaySet::Physics).before(PlaySet::Activation))
-            .add_systems(Update, (discover, crate::challenges::notices, gather, draw).chain().in_set(PlaySet::Ui).after(crate::hud::HudSet))
+            .add_systems(Update, (discover, crate::challenges::notices, crate::game_start::notice, gather, draw).chain().in_set(PlaySet::Ui).after(crate::hud::HudSet))
             .add_systems(Update, crate::pipboy::data::refresh_quest_targets.in_set(PlaySet::Ui));
         crate::save::add_save_hook(app, SAVE_HOOK);
     }
@@ -381,6 +374,11 @@ pub(crate) fn discover(state: Option<ResMut<DataState>>, mut script: Option<ResM
     let found = state.take_newly_found(Some(&rt.game));
     if found.is_empty() {
         return;
+    }
+    // A co-op guest sharing quest progress keeps what it found for its own save
+    // (coop-shared-progress.md §2).
+    if rt.game.coop_guest && rt.game.coop_joint_on {
+        rt.game.player.claims.markers.extend(found.iter().map(|(f, _)| FormId(*f)));
     }
     let mut messages = messages;
     let xp = sim.forms.setting_f32("iXPRewardDiscoverMapMarker").map_or(DISCOVER_XP, |v| v as f64);
@@ -479,7 +477,7 @@ fn gather(
     mut graph: Local<Option<DoorGraph>>,
     mut logged_quest: Local<Option<(usize, usize)>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    (mut dead_seen, target, mut door_cache, mut logged_places, mut logged_range): (Local<DeadSeen>, Option<Res<crate::activate::Target>>, Local<DoorCache>, Local<PlacesLogged>, Local<RangeLogged>),
+    (mut dead_seen, target, mut door_cache, mut logged_places, mut logged_range, mut quest_door_cache): (Local<DeadSeen>, Option<Res<crate::activate::Target>>, Local<DoorCache>, Local<PlacesLogged>, Local<RangeLogged>, Local<QuestDoorCache>),
 ) {
     // The player's tweak leaves hostile actors off the compass [design: docs/design/tweaks.md].
     let hide_foes = tweaks.as_ref().is_some_and(|t| t.hide_enemy_markers);
@@ -546,7 +544,8 @@ fn gather(
                     continue;
                 }
                 let fighting = g.awareness.get(r).and_then(|a| a.combat_target()).is_some_and(|(t, _)| t == FormId::PLAYER_REF);
-                let hostile = fighting || g.would_attack(r, FormId::PLAYER_REF);
+                // On a co-op guest, the host's word too (`Game::coop_hostile`, empty outside co-op).
+                let hostile = fighting || g.coop_hostile.contains(&r) || g.would_attack(r, FormId::PLAYER_REF);
                 if hostile {
                     let x = offset(heading, here, [at[0], at[1]]);
                     let unseen = ["Invisibility", "Chameleon"].iter().filter_map(|n| fnv_game::functions::av_by_name(n)).any(|c| fnv_game::functions::actor_value_capped(g, r, c) > 0.0);
@@ -654,9 +653,10 @@ fn gather(
     // many of those are in the compass's window now.
     let (mut placed, mut shown) = (0, 0);
     if let (Some(loc), Some(st)) = (location.as_deref(), markers.as_deref()) {
+        quest_door_cache.sync_serial((sim.world.lock_serial(), sim.world.presence_serial()));
         for c in st.marked_targets() {
             let graph = graph.get_or_insert_with(|| DoorGraph::build(sim.refs));
-            let Some((pos, door)) = quest_mark_at(&sim, loc, graph, c.target, c.ignores_locks) else { continue };
+            let Some((pos, door)) = quest_mark_at(&sim, loc, graph, &mut quest_door_cache.routes, c.target, c.ignores_locks) else { continue };
             let itself = door.is_none();
             // The player's tweak: quest targets past this far are left off [design: docs/design/tweaks.md].
             if quest_reach > 0.0 && (pos[0] - feet[0]).hypot(pos[1] - feet[1]) > quest_reach {
@@ -775,12 +775,37 @@ fn place_moved(logged: &mut PlacesLogged, key: (u32, i32, usize), door: Option<F
     moved
 }
 
+/// Cached `DoorGraph::first_door` routes invalidated strictly by `World::lock_serial` and
+/// `World::presence_serial` so 10 Hz `compass::gather` polls in interiors do not re-run
+/// whole-world door BFS every 100 ms when no door lock or presence changed [design].
+#[derive(Default)]
+struct QuestDoorCache {
+    serial: (u64, u64),
+    routes: std::collections::HashMap<(QuestPlace, QuestPlace, bool), Option<FormId>>,
+}
+
+impl QuestDoorCache {
+    fn sync_serial(&mut self, serial: (u64, u64)) {
+        if self.serial != serial {
+            self.serial = serial;
+            self.routes.clear();
+        }
+    }
+}
+
 /// Where the compass marks quest target `target` for a player at `loc` (see the module
 /// notes): the target itself in the player's cell or worldspace, else the door of the
 /// player's place that starts the way to it (`fnv_game::quest_targets::DoorGraph`);
 /// `None` when no way through doors is known. With the door, or `None` for the target
 /// itself.
-fn quest_mark_at(sim: &SimState, loc: &Location, graph: &DoorGraph, target: FormId, ignores_locks: bool) -> Option<([f32; 3], Option<FormId>)> {
+fn quest_mark_at(
+    sim: &SimState,
+    loc: &Location,
+    graph: &DoorGraph,
+    routes: &mut std::collections::HashMap<(QuestPlace, QuestPlace, bool), Option<FormId>>,
+    target: FormId,
+    ignores_locks: bool,
+) -> Option<([f32; 3], Option<FormId>)> {
     let refs = sim.refs;
     let (cell, pos) = match sim.world.peek(target) {
         Some(s) => (s.cell?, s.pos),
@@ -797,7 +822,9 @@ fn quest_mark_at(sim: &SimState, loc: &Location, graph: &DoorGraph, target: Form
     if here == there {
         return Some((pos, None));
     }
-    let door = graph.first_door(&sim.world, here, there, ignores_locks)?;
+    let door = (*routes
+        .entry((here, there, ignores_locks))
+        .or_insert_with(|| graph.first_door(&sim.world, here, there, ignores_locks)))?;
     sim.world.peek(door).map(|s| s.pos).or_else(|| refs.get(door).map(|d| d.pos)).map(|p| (p, Some(door)))
 }
 
@@ -870,19 +897,26 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     layers: Query<Entity, With<CompassMarks>>,
+    under: Query<Entity, With<CompassTicks>>,
     added: Query<(), Added<CompassMarks>>,
     mut nodes: Query<&mut Node>,
     mut art: Local<Option<Art>>,
     mut spawned: Local<Spawned>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     (alpha, rise): (Option<Res<CompassAlpha>>, Option<Res<CompassRise>>),
+    mut rebuild: crate::interface::HudRebuild,
     mut ticks_logged: Local<[bool; 3]>,
 ) {
+    // The HUD made again (`crate::hud`): its new layer gets the marks from the next frame.
+    if rebuild.stale() {
+        spawned.0.clear();
+        return;
+    }
     let rise_of_mark = |k: usize| rise.as_ref().and_then(|r| r.0.get(k)).copied().unwrap_or(0);
     let companion = crate::tweaks::companion_colour(tweaks.as_deref());
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631).
     let _hud = crate::interface::hud_units();
-    let Ok(layer) = layers.single() else { return };
+    let (Ok(layer), Ok(under)) = (layers.single(), under.single()) else { return };
     let fresh = added.get(layer).is_ok();
     let alpha_changed = alpha.as_ref().is_some_and(|a| a.is_changed()) || rise.as_ref().is_some_and(|r| r.is_changed());
     if !view.is_changed() && !fresh && !alpha_changed {
@@ -921,9 +955,12 @@ fn draw(
         return;
     }
     let mut out = Vec::with_capacity(view.0.len());
-    commands.entity(layer).despawn_related::<Children>().with_children(|p| {
-        for (k, &(mark, x)) in view.0.iter().enumerate() {
-            let image = image_of(mark);
+    commands.entity(layer).despawn_related::<Children>();
+    commands.entity(under).despawn_related::<Children>();
+    for (k, &(mark, x)) in view.0.iter().enumerate() {
+        let image = image_of(mark);
+        let layer = if matches!(mark, Mark::Actor | Mark::Hostile | Mark::Companion) { under } else { layer };
+        commands.entity(layer).with_children(|p| {
             let left = mark_left(mark, x, image.is_some());
             let (bx, by, bw, bh) = mark_box(mark, left);
             let node = at(bx, by, bw, bh);
@@ -947,7 +984,7 @@ fn draw(
             };
             if let (Some(k), Some(_)) = (kind, image) {
                 if !std::mem::replace(&mut ticks_logged[k], true) {
-                    info!("compass: {mark:?} tick drawn {bw} x {bh} at y {by:.3} of the window, its bar ending at {end:.1} (the strip's line about 26)", end = by + TICK_BAR_ROWS / 32.0 * bh);
+                    info!("compass: {mark:?} tick drawn {bw} x {bh} at y {by:.3} of the window, its bar ending at {end:.1}", end = by + TICK_BAR_ROWS / 32.0 * bh);
                 }
             }
             let id = match image {
@@ -962,8 +999,8 @@ fn draw(
                 (r, p.spawn((at(bx, by, RISE_BAR.x, RISE_BAR.y), BackgroundColor(colour))).id())
             });
             out.push((mark, id, bar));
-        }
-    });
+        });
+    }
     spawned.0 = out;
 }
 
@@ -1107,24 +1144,20 @@ mod tests {
         assert!((x + RISE_BAR.x / 2.0 - (100.0 + LANDMARK_MIDDLE.x * LANDMARK_SIZE)).abs() < 1e-4);
     }
 
-    /// #3310: an actor's tick (neutral, hostile, companion) ends its bar where the
-    /// original's box puts it, clear above the strip's line, at any HUD scale; the map
-    /// marker's box is unchanged.
+    /// #3310: an actor's tick (neutral, hostile, companion) is drawn in the box the file
+    /// and the original give it, a texel a unit, so its bar ends 27 units down the window
+    /// (30.9 before #3310, on the strip's line; 26.1 after its first change, the bar too
+    /// high and too thin), at any HUD scale; the map marker's box is unchanged.
     #[test]
     fn an_actor_tick_stands_where_the_originals_box_puts_its_bar() {
         use crate::interface::units_at;
-        // The original's box: the group's y 10 and the tick's -10, a texel a unit.
-        assert_eq!(NPC_GROUP_Y + NPC_ICON_Y, 0.0);
-        // The strip's upper line about 26 units down the window [hypothesis: measured on
-        // the #3310 screenshot, hud.md §11]; before #3310 the bar ended on it.
-        let strip_line = 26.0;
         for mark in [Mark::Actor, Mark::Hostile, Mark::Companion] {
             let left = mark_left(mark, 12.5, true);
             let (x, top, w, h) = mark_box(mark, left);
+            // The group's y 10 and the tick's -10; 32 x 32.
+            assert_eq!((top, w, h), (0.0, 32.0, 32.0), "{mark:?}");
             let bar_end = top + TICK_BAR_ROWS / 32.0 * h;
-            assert!((bar_end - 22.0).abs() < 1e-4, "{mark:?}: the bar ends at {bar_end}");
-            assert!(top >= 0.0 && bar_end <= strip_line - 3.0, "{mark:?}: {top} .. {bar_end}");
-            assert_eq!((w, h), (26.0, 26.0), "the size stays");
+            assert!((bar_end - 27.0).abs() < 1e-4, "{mark:?}: the bar ends at {bar_end}");
             // The bar's middle stays on the bearing.
             assert!((x + TICK_MIDDLE * w - (COMPASS_HEADING + 12.5)).abs() < 1e-4);
         }
@@ -1143,7 +1176,7 @@ mod tests {
                 panic!("the HUD's nodes are in view heights");
             };
             assert!((top / room - TICK_TOP / crate::hud::COMPASS.y).abs() < 1e-6, "at {scale}");
-            assert!(((top + height * TICK_BAR_ROWS / 32.0) / room - 22.0 / crate::hud::COMPASS.y).abs() < 1e-6, "at {scale}");
+            assert!(((top + height * TICK_BAR_ROWS / 32.0) / room - 27.0 / crate::hud::COMPASS.y).abs() < 1e-6, "at {scale}");
         }
     }
 
@@ -1166,5 +1199,22 @@ mod tests {
             assert!(on_compass(x));
             assert!(!on_compass(x.signum() * 140.0));
         }
+    }
+
+    #[test]
+    fn quest_door_cache_preserves_routes_within_serial_and_clears_on_lock_or_presence_change() {
+        let mut cache = QuestDoorCache::default();
+        let key = (QuestPlace::Interior(FormId(0x10)), QuestPlace::World(FormId(0x20)), false);
+        cache.sync_serial((1, 1));
+        cache.routes.insert(key, Some(FormId(0x30)));
+        cache.sync_serial((1, 1));
+        assert_eq!(cache.routes.get(&key), Some(&Some(FormId(0x30))));
+        // Lock serial bump clears cached routes.
+        cache.sync_serial((2, 1));
+        assert!(cache.routes.is_empty());
+        cache.routes.insert(key, None);
+        // Presence serial bump clears cached routes too.
+        cache.sync_serial((2, 2));
+        assert!(cache.routes.is_empty());
     }
 }

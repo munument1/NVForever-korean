@@ -106,8 +106,9 @@ fn distances_and_bounds() {
     assert!((n(&mut g, "PlayerREF.Get3DDistanceFromHitToNiNode \"Bip01 Head\"") - 40.0).abs() < 1e-3);
     // The root's bound without a block.
     assert_eq!(n(&mut g, "let aR := PlayerREF.GetNiBound\nSetFunctionValue aR[2] * 1000 + aR[3]"), 60_070.0);
-    // A block it does not have: the root's.
-    assert_eq!(n(&mut g, "let aR := PlayerREF.GetNiBound \"NVFNoSuchBlock\"\nSetFunctionValue aR[2] * 1000 + aR[3]"), 60_070.0);
+    // A missing block returns a 4-element zero-radius array [observed: w4c_b3_11b_jgnif_nodes_bounds].
+    assert_eq!(n(&mut g, "let aR := PlayerREF.GetNiBound \"NVFNoSuchBlock\"\nSetFunctionValue (ar_Size aR)"), 4.0);
+    assert_eq!(n(&mut g, "let aR := PlayerREF.GetNiBound \"NVFNoSuchBlock\"\nSetFunctionValue aR[3]"), 0.0);
 }
 
 #[test]
@@ -119,17 +120,57 @@ fn particles_properties_and_switches() {
     assert_eq!(n(&mut g, "PlayerREF.GetNiPSysModifierValue \"Glass\" 14"), 0.0);
     g.scene.take_edits();
     assert_eq!(n(&mut g, "PlayerREF.SetParticleEmitterSpawnRate \"ParticleEmitter\" 1000"), 1.0);
-    assert_eq!(n(&mut g, "PlayerREF.SetNiPSysModifierValue \"ParticleEmitter\" 14 5"), 1.0);
+    // SetNiPSysModifierValue mutates the live value and returns 0 [observed: w6d3_05].
+    assert_eq!(n(&mut g, "PlayerREF.SetNiPSysModifierValue \"ParticleEmitter\" 14 5"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetNiPSysModifierValue \"ParticleEmitter\" 14"), 5.0);
     assert_eq!(n(&mut g, "PlayerREF.SetNiPSysModifierValue \"Nothing\" 14 5"), 0.0);
     assert_eq!(n(&mut g, "PlayerREF.GetParticleEmitterSpawnRate \"ParticleEmitter\""), 1000.0);
     let edits = g.scene.take_edits();
     assert!(edits.contains(&SceneEdit::Particle { r: P, node: "ParticleEmitter".into(), id: 20, v: 1000.0 }));
-    // The properties: read, set, kept over the next tree the engine tells.
-    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 1"), 128.0);
-    assert_eq!(n(&mut g, "PlayerREF.SetAlphaPropertyValue \"Glass\" 1 64"), 1.0);
-    assert_eq!(n(&mut g, "PlayerREF.SetStencilPropertyValue \"Glass\" 1 3"), 1.0);
+    // The properties: read, set, kept over the next tree the engine tells, and queued for the engine.
+    // Glass has NiAlphaProperty flags=4845 (0x12ED: blend=1, src=6, dst=7, test=1, mode=4), threshold=128
+    // and NiStencilProperty flags=19840 (0x4D80: enable=0, drawMode=3, fail=0, zFail=0, pass=3, testFunc=4), ref=0, mask=0xFFFFFFFF.
+    g.scene.take_edits();
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 0"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 1"), 6.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 2"), 7.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 3"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 4"), 4.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 5"), 128.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 6"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 0"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 1"), 3.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 2"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 3"), f64::from(4_294_967_295.0f32));
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 4"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 5"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 6"), 3.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 7"), 4.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 8"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetAlphaPropertyValue \"Glass\" 5 64"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetAlphaPropertyValue \"Glass\" 6 1"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetStencilPropertyValue \"Glass\" 1 7"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetStencilPropertyValue \"Glass\" 8 1"), 0.0);
+    let prop_edits = g.scene.take_edits();
+    assert!(prop_edits.contains(&SceneEdit::AlphaProperty { r: P, node: "Glass".into(), item: 5, v: 64.0 }));
+    assert!(prop_edits.contains(&SceneEdit::StencilProperty { r: P, node: "Glass".into(), item: 1, v: 7.0 }));
     g.scene.set_tree(P, tree());
-    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 1") * 10.0 + n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 1"), 643.0);
+    // drawMode masks 7 & 3 == 3; ref (item 2) and testFunc (item 7) round-trip (w6d3_04 / w6d3p2_04b).
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 5") * 10.0 + n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 1"), 643.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetStencilPropertyValue \"Glass\" 2 7"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 2"), 7.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetStencilPropertyValue \"Glass\" 7 2"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetStencilPropertyValue \"Glass\" 7"), 2.0);
+    // Bitfield masking matches original JG 528 (w6d3_03 / w6d3p2_03b / w6d3p3_03c):
+    // set1(64) masks to 4 bits -> 0; set0(4845) masks to 1 bit -> 1; set3(0) -> 0; set5(77) -> 77.
+    assert_eq!(n(&mut g, "PlayerREF.SetAlphaPropertyValue \"Glass\" 1 64"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 1"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetAlphaPropertyValue \"Glass\" 0 4845"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 0"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetAlphaPropertyValue \"Glass\" 3 0"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 3"), 0.0);
+    assert_eq!(n(&mut g, "PlayerREF.SetAlphaPropertyValue \"Glass\" 5 77"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.GetAlphaPropertyValue \"Glass\" 5"), 77.0);
     // The switch shows its second child alone.
     q(&mut g, "PlayerREF.SetSwitchNodeIndex \"Switch\" 1");
     let flags: Vec<(String, usize, u32)> = g.scene.take_edits().into_iter().filter_map(|e| match e {
@@ -144,7 +185,12 @@ fn particles_properties_and_switches() {
     q(&mut g, "PlayerREF.Update3DAlt 1");
     assert_eq!(g.take_appearance_changes().len(), 1);
     assert_eq!(n(&mut g, "PlayerREF.UpdateScenegraph 0"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.UpdateScenegraph -1"), 0.0);
+    assert_eq!(n(&mut g, "UpdateScenegraph 0"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.Update3DAlt 0"), 0.0);
     assert_eq!(n(&mut g, "PlayerREF.Update3DAlt 32"), 1.0);
+    assert_eq!(n(&mut g, "PlayerREF.Update3DAlt -1"), 1.0);
+    assert_eq!(n(&mut g, "Update3DAlt 32"), 1.0);
     // Standing (nothing told): Idle (0) in slot 0, nothing in slot 4.
     assert_eq!(n(&mut g, "PlayerREF.GetSequenceAnimGroup 0"), 0.0);
     assert_eq!(n(&mut g, "PlayerREF.GetSequenceAnimGroup 4"), -1.0);
@@ -184,11 +230,17 @@ fn the_camera() {
     // No engine yet: zeros.
     assert_eq!(n(&mut g, "GetCameraTranslation fX fY fZ 0\nSetFunctionValue fX + fY + fZ"), 0.0);
     let at = g.ref_pos_rot(P).unwrap().0;
-    // The camera 100 behind the player, facing north with a 90° view, square.
+    // First person: world returns camera position, local returns (0, 0, 0)
+    // [observed: w6_t1_10a_jg_cam_trans].
+    g.ui.camera.view = Some(CameraView { pos: [at[0], at[1] - 3.7, at[2] + 118.0], heading: 0.0, pitch: 0.0, roll: 0.0, fov_y: std::f32::consts::FRAC_PI_2, aspect: 1.0, first_person: true });
+    assert_eq!(n(&mut g, "GetCameraTranslation fX fY fZ 1\nSetFunctionValue fX + fY + fZ"), 0.0);
+    // Third person: camera 100 behind the player, facing north with a 90° view, square.
     g.ui.camera.view = Some(CameraView { pos: [at[0], at[1] - 100.0, at[2]], heading: 0.0, pitch: 0.0, roll: 0.0, fov_y: std::f32::consts::FRAC_PI_2, aspect: 1.0, first_person: false });
     assert_eq!(n(&mut g, "GetCameraTranslation fX fY fZ 1\nSetFunctionValue fY"), -100.0);
-    // The player's place is at the screen's centre, 100 ahead.
-    assert_eq!(n(&mut g, "let fOn := WorldToScreen fX fY fZ 0 0 0 0 PlayerREF\nSetFunctionValue fOn * 1000 + fX * 100 + fY * 10 + fZ / 100"), 1000.0 + 50.0 + 5.0 + 1.0);
+    // The player's place is at the screen's centre, 100 ahead -> D3D9 NDC zOut 0.95095
+    // [observed: w6_t1_10d_jg_w2s_depth].
+    let w2s = n(&mut g, "let fOn := WorldToScreen fX fY fZ 0 0 0 0 PlayerREF\nSetFunctionValue fOn * 1000 + fX * 100 + fY * 10 + fZ");
+    assert!((w2s - (1000.0 + 50.0 + 5.0 + 0.95095)).abs() < 1e-4, "w2s={w2s}");
     // The overrides for the engine to put on the third-person camera.
     q(&mut g, "SetCameraTranslate 1 10 -50 20\nSetCameraRotate 1 3 90");
     assert_eq!(g.ui.camera.translate_override, Some([10.0, -50.0, 20.0]));
@@ -293,5 +345,46 @@ fn camera_overlay_refs_resolve_and_accept_nif_edits() {
             "ref rSlot\nlet rSlot := EditorIDToFormID \"LoadedAtOverlaySlot\"\nSetFunctionValue (GetEditorID rSlot)",
         ),
         XVal::Str("LoadedAtOverlaySlot".into()),
+    );
+}
+
+#[test]
+fn camera_overlay_refs_support_model_has_block_and_vanilla_watch_fast_path() {
+    let f = fixture();
+    let mut g = game(&f);
+    let pre_is = fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_IS;
+    let pre_ui = fnv_game::nvse_jg_nif::CAMERA_OVERLAY_PRE_UI;
+
+    // Vanilla fast-path: neither overlay ref is watched until a script touches it.
+    assert!(!g.scene.is_watched(pre_is));
+    assert!(!g.scene.is_watched(pre_ui));
+
+    // ModelHasBlock on an overlay ref marks it watched and returns 0 before publication.
+    assert_eq!(
+        n(&mut g, "ref rCam\nlet rCam := EditorIDToFormID \"JG_CameraOverlayRef_PreIS\"\nSetFunctionValue (ModelHasBlock rCam \"OverlayNode\")"),
+        0.0,
+    );
+    assert!(g.scene.is_watched(pre_is));
+    assert!(!g.scene.is_watched(pre_ui));
+
+    // Once the engine publishes the overlay tree, ModelHasBlock matches exact block names.
+    g.scene.set_tree(
+        pre_is,
+        vec![
+            node("Scene Root", None, [0.0; 3], NodeInfo::default()),
+            node("OverlayNode", Some(0), [0.0, 7.5, 0.0], NodeInfo::default()),
+        ],
+    );
+    assert_eq!(
+        n(&mut g, "ref rCam\nlet rCam := EditorIDToFormID \"JG_CameraOverlayRef_PreIS\"\nSetFunctionValue (ModelHasBlock rCam \"OverlayNode\")"),
+        1.0,
+    );
+    assert_eq!(
+        n(&mut g, "ref rCam\nlet rCam := EditorIDToFormID \"JG_CameraOverlayRef_PreIS\"\nSetFunctionValue (ModelHasBlock rCam \"overlaynode\")"),
+        0.0,
+    );
+    assert_eq!(
+        n(&mut g, "ref rCam\nlet rCam := EditorIDToFormID \"JG_CameraOverlayRef_PreIS\"\nSetFunctionValue (ModelHasBlock rCam \"Missing\")"),
+        0.0,
     );
 }
