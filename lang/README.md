@@ -51,7 +51,8 @@ settings page (Display, Interface: Language) and acts at once. It is kept as `la
 Until one is chosen there, the start picks the language of the game's text when its code
 page tells it and a file of it was found: Windows-1251 (a Russian install) chooses `ru`
 (#1948). The start's log says so. UTF-8 can carry any language, so choose 한국어
-in settings or set `language=ko` under `[Settings]` in NVForever.ini.
+in settings or set `language=ko` under `[Settings]` in NVForever.ini. The Korean setup is in
+[docs/korean.md](../docs/korean.md).
 
 ## Checked
 
