@@ -5,8 +5,8 @@ hacking log. The original game's text is not copied (LEGAL.md). The game's own t
 (items, dialogue, quests) comes from the plugins of your install, so a localized install
 already shows it in its language. Only NVForever's own words need a translation, and
 this folder holds them, one file per language (#1443). Shipped (#1948): `de.toml`
-(Deutsch), `es.toml` (Español), `fr.toml` (Français), `it.toml` (Italiano), `ru.toml`
-(Русский) and `zh.toml` (简体中文).
+(Deutsch), `es.toml` (Español), `fr.toml` (Français), `it.toml` (Italiano), `ko.toml`
+(한국어), `ru.toml` (Русский) and `zh.toml` (简体中文).
 
 ## A language file
 
