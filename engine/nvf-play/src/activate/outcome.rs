@@ -6,6 +6,7 @@
 
 use fnv_sim::world::{Activation, Outcome};
 use fnv_sim::FormId;
+use fnv_util::words::trf;
 use fnv_world::WorldIndex;
 
 /// Lock level meaning "requires a key" [hypothesis, simulation.md §5].
