@@ -1,11 +1,13 @@
 """Local ESM text transfer. Container format follows NVForever's raw.rs/esm.md."""
 import hashlib
+import re
 import struct
 import warnings
 import zlib
 from collections import defaultdict
 
 MAX_RECORD = 64 << 20
+_HANGUL = re.compile("[가-힣]")
 TEXT = {
     b"FACT": {b"MNAM", b"FNAM"}, b"MESG": {b"ITXT"},
     b"QUST": {b"CNAM", b"NNAM"}, b"DIAL": {b"TDUM"},
@@ -218,7 +220,11 @@ def extract_changes(korean, english):
             return None
         values = {}
         for field_key, value in texts.items():
-            if english_texts.get(field_key) == value:
+            english_value = english_texts.get(field_key)
+            # Untranslated, or only its quotes, dashes or spacing changed (some Korean
+            # files have English lines whose apostrophes were lost to U+FFFD).
+            if english_value == value or english_value is not None and \
+                    english_key(english_value.removesuffix(b"\0")) == english_key(value.removesuffix(b"\0")):
                 stats["same"] += 1
                 continue
             try:
@@ -228,14 +234,136 @@ def extract_changes(korean, english):
                 continue
             if not text or "\0" in text:
                 continue
-            values[field_key] = {"text": text, "nul": value.endswith(b"\0")}
+            values[field_key] = {"text": text, "nul": value.endswith(b"\0"),
+                                 "en": english_texts.get(field_key, b"").removesuffix(b"\0").decode("latin-1")}
             stats["fields"] += 1
         if values:
             records[key] = {"structure": fingerprint, "values": values}
         return None
 
     transform(korean, collect)
-    return {"records": records, "stats": stats, "english_sha256": digest(english)}
+    return {"records": records, "stats": stats, "english_sha256": digest(english), "masters": masters(english)}
+
+
+def masters(data):
+    """The MAST file names of a plugin's TES4 header, in order."""
+    size = struct.unpack_from("<I", data, 4)[0]
+    return [value.removesuffix(b"\0").decode("latin-1") for tag, value, _, _ in subrecords(data[24:24 + size]) if tag == b"MAST"]
+
+
+def _owner(form, file_masters, own_name):
+    """(file, low 24 bits): the plugin a FormID belongs to, whatever its load order index."""
+    index = form >> 24
+    name = file_masters[index] if index < len(file_masters) else own_name
+    return name.lower(), form & 0xFFFFFF
+
+
+def _field_bytes(tag, new, extended):
+    if extended or len(new) > 65535:
+        return b"XXXX\x04\x00" + struct.pack("<I", len(new)) + tag + b"\0\0" + new
+    return tag + struct.pack("<H", len(new)) + new
+
+
+# TTW's text has some apostrophes lost to U+FFFD on conversion; they compare as "'".
+_SAME = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-",
+                       "—": "-", " ": " ", "�": "'"})
+_SPACES = re.compile(r"\s+")
+
+
+def english_key(raw):
+    """English text as plugins write it, made comparable: UTF-8 when it is (TTW writes some),
+    else Windows-1252; curly quotes, dashes, ellipses and runs of white space evened out."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")
+    return _SPACES.sub(" ", text.translate(_SAME).replace("…", "...")).strip()
+
+
+def translate_by_text(data, own_name, tables, dictionary=None, extra=None):
+    """Apply tables to a converted plugin (TTW): records are found by their original file
+    and ID, whatever the master index, and a field is replaced only while its text is still
+    the English the table was made from (compared by english_key). Record structure is not
+    compared.
+
+    Then, for a field still in English: `dictionary` (sst.by_text), the same record and
+    field with the same English; then any record of the same type and field whose same
+    English has exactly one translation in the tables and dictionaries ("shared"); last,
+    `extra` ({(record, field, English key): translation}, a supplement), by type, field
+    and English the same way."""
+    extra = extra or {}
+    index = {}
+    shared = defaultdict(set)
+    for table in tables:
+        for key, entry in table["records"].items():
+            kind, form = key.split(":")
+            index[(kind, *_owner(int(form, 16), table["masters"], table["plugin"]))] = entry["values"]
+            for field_key, item in entry["values"].items():
+                if item["en"]:
+                    shared[(kind, field_key.split(":")[0].encode("ascii"), english_key(item["en"].encode("latin-1")))].add(item["text"])
+    dictionary = dictionary or {}
+    # The tables (the Korean masters) speak first; a dictionary, often another version
+    # of the same translation, only for English the tables do not have.
+    from_dictionaries = defaultdict(set)
+    for (kind, _, _), lines in dictionary.items():
+        for (tag, en), ko in lines.items():
+            if (kind, tag, en) not in shared:
+                from_dictionaries[(kind, tag, en)].add(ko)
+    shared.update(from_dictionaries)
+    shared = {k: next(iter(v)) for k, v in shared.items() if len(v) == 1}
+    target_masters = masters(data)
+    stats = {"changed": 0, "dictionary": 0, "shared": 0, "extra": 0, "already": 0, "english_differs": 0}
+
+    def replace(header, fields):
+        kind = header[:4].decode("ascii")
+        key = (kind, *_owner(struct.unpack_from("<I", header, 12)[0], target_masters, own_name))
+        values = index.get(key, {})
+        lines = dictionary.get(key, {})
+        counts = defaultdict(int)
+        output = bytearray()
+        for tag, value, original, extended in fields:
+            n = counts[tag]
+            counts[tag] += 1
+            if not is_text(header[:4], tag, fields):
+                output.extend(original)
+                continue
+            current = value.removesuffix(b"\0")
+            if not current or _HANGUL.search(current.decode("utf-8", errors="ignore")):
+                output.extend(original)
+                continue
+            en = english_key(current)
+            item = values.get(f"{tag.decode('ascii')}:{n}")
+            candidates = [
+                (item["text"] if item is not None and en == english_key(item["en"].encode("latin-1")) else None, "changed"),
+                (lines.get((tag, en)), "dictionary"),
+                (shared.get((kind, tag, en)), "shared"),
+                (extra.get((kind, tag, en)), "extra"),
+            ]
+            # A "translation" that is the same English again (a dictionary line left
+            # untranslated but respaced), or an English sentence with no Hangul at all,
+            # gives way to the next source. Short English ("10mm JHP") can be a choice.
+            def usable(text):
+                if text is None or english_key(text.encode("utf-8")) == en:
+                    return False
+                return bool(_HANGUL.search(text)) or len(en.split()) < 8
+
+            new, source = next(((text, name) for text, name in candidates if usable(text)), (None, None))
+            if new is None:
+                if item is not None and current != item["text"].encode("utf-8"):
+                    stats["english_differs"] += 1
+                elif item is not None:
+                    stats["already"] += 1
+                output.extend(original)
+                continue
+            stats[source] += 1
+            output.extend(_field_bytes(tag, new.encode("utf-8") + (b"\0" if value.endswith(b"\0") else b""), extended))
+        return bytes(output)
+
+    if data[:4] != b"TES4":
+        raise ValueError("TES4 ESM/ESP 파일이 아닙니다")
+    output = transform(data, replace)
+    transform(output, lambda header, fields: None)
+    return output, stats
 
 
 def translate(data, catalog):

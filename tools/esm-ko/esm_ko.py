@@ -12,7 +12,8 @@ import shutil
 import sys
 import tempfile
 
-from esm_text import digest, extract_changes, translate
+from esm_text import digest, english_key, extract_changes, translate, translate_by_text
+import sst
 
 BACKUP = "esm-ko-backup"
 STATE = "state.json"
@@ -67,30 +68,79 @@ def extract(korean_dir, english_dir, out_dir, log=print):
         raise ValueError("추출한 번역이 없습니다. 한국어 폴더와 영문 폴더를 확인하세요")
 
 
-def apply(data_dir, tables_dir, log=print):
-    data_dir = Path(data_dir)
-    backup = data_dir.parent / BACKUP
+def load_tables(folders):
+    tables = [read_json(p) for folder in folders for p in sorted(Path(folder).glob("*.json"))]
+    if not tables:
+        raise ValueError(f"번역 표가 없습니다: {', '.join(map(str, folders))}")
+    return tables
+
+
+def load_extra(paths):
+    """Supplements: {"lines": [{"record", "field", "en", "ko"}]} files, as
+    {(record, field, English key): translation} for translate_by_text."""
+    out = {}
+    for path in paths:
+        for line in read_json(path)["lines"]:
+            out[(line["record"], line["field"].encode("ascii"), english_key(line["en"].encode("utf-8")))] = line["ko"]
+    return out
+
+
+def apply(data_dir, tables_dir, log=print, extra_files=()):
+    """The game's own masters: each table to the plugin of its name, structure checked;
+    then the supplements for what is still English."""
+    extra = load_extra(extra_files)
+
+    def jobs():
+        for table in load_tables([tables_dir]):
+            name = table["plugin"]
+            if not (Path(data_dir) / name).is_file():
+                log(f"건너뜀  {name}: 설치되어 있지 않습니다")
+                continue
+
+            def run(original, table=table, name=name):
+                if digest(original) != table["english_sha256"]:
+                    log(f"주의  {name}: 번역 표를 만든 영문 원본과 버전이 다릅니다. 구조가 맞는 레코드만 적용합니다")
+                result, stats = translate(original, table)
+                log(f"{name}  적용 {stats['changed']} / 이미 같음 {stats['already']} / "
+                    f"구조 불일치 {stats['incompatible']} / 레코드 없음 {stats['missing']}")
+                if extra:
+                    result, more = translate_by_text(result, name, [], None, extra)
+                    log(f"{name}  보충 번역 {more['extra']}")
+                return result
+            yield name, run
+    _patch(Path(data_dir), jobs(), log)
+
+
+def apply_ttw(data_dir, tables_dirs, sst_files=(), extra_files=(), log=print):
+    """TTW's converted plugins: every table to every plugin in the folder, by original
+    file and ID, replacing only text that is still the original English; then the
+    xTranslator dictionaries and the supplements for what the tables leave."""
+    tables = load_tables(tables_dirs)
+    dictionary = sst.by_text(sst_files)
+    extra = load_extra(extra_files)
+
+    def jobs():
+        for target in plugins_in(data_dir):
+            def run(original, name=target.name):
+                result, stats = translate_by_text(original, name, tables, dictionary, extra)
+                log(f"{name}  번역 표 {stats['changed']} / 사전 {stats['dictionary']} / 같은 영문 {stats['shared']} / "
+                    f"보충 {stats['extra']} / 이미 같음 {stats['already']} / 영문이 달라 건너뜀 {stats['english_differs']}")
+                return result
+            yield target.name, run
+    _patch(Path(data_dir), jobs(), log)
+
+
+def _patch(data_dir, jobs, log):
+    backup = data_dir / BACKUP  # inside: a sibling would be a mod beside an MO2 mod folder
     if (backup / STATE).exists():
         raise ValueError(f"이미 패치되어 있습니다. 먼저 restore를 실행하세요 ({backup})")
-    tables = sorted(Path(tables_dir).glob("*.json"))
-    if not tables:
-        raise ValueError(f"번역 표가 없습니다: {tables_dir}")
     entries = []
     state = {"format": 1, "entries": entries}
     try:
-        for path in tables:
-            table = read_json(path)
-            name = table["plugin"]
+        for name, run in jobs:
             target = data_dir / name
-            if not target.is_file():
-                log(f"건너뜀  {name}: 설치되어 있지 않습니다")
-                continue
             original = target.read_bytes()
-            if digest(original) != table["english_sha256"]:
-                log(f"주의  {name}: 번역 표를 만든 영문 원본과 버전이 다릅니다. 구조가 맞는 레코드만 적용합니다")
-            result, stats = translate(original, table)
-            log(f"{name}  적용 {stats['changed']} / 이미 같음 {stats['already']} / "
-                f"구조 불일치 {stats['incompatible']} / 레코드 없음 {stats['missing']}")
+            result = run(original)
             if result == original:
                 continue
             saved = backup / name
@@ -115,7 +165,7 @@ def apply(data_dir, tables_dir, log=print):
 def restore(data_dir, force=False, log=print, entries=None):
     """Put the originals back; `entries` is apply's own record when it rolls back."""
     data_dir = Path(data_dir)
-    backup = data_dir.parent / BACKUP
+    backup = data_dir / BACKUP  # inside: a sibling would be a mod beside an MO2 mod folder
     state_path = backup / STATE
     if entries is None:
         if not state_path.exists():
@@ -146,6 +196,12 @@ def main(argv=None):
     p = commands.add_parser("apply", help="게임 Data의 ESM에 번역 표 적용 (원본 백업)")
     p.add_argument("--data", required=True, help="게임의 Data 폴더")
     p.add_argument("--tables", required=True, help="번역 표 폴더")
+    p.add_argument("--extra", nargs="*", default=[], help="보충 번역 파일 (JSON)")
+    p = commands.add_parser("apply-ttw", help="TTW가 변환한 ESM에 번역 표 적용 (원본 백업)")
+    p.add_argument("--data", required=True, help="TTW ESM이 있는 폴더")
+    p.add_argument("--tables", required=True, nargs="+", help="번역 표 폴더 (Fallout3, FalloutNV 여러 개 가능)")
+    p.add_argument("--sst", nargs="*", default=[], help="xTranslator 사전 (예: taleoftwowastelands_en_ko.sst)")
+    p.add_argument("--extra", nargs="*", default=[], help="보충 번역 파일 (JSON)")
     p = commands.add_parser("restore", help="백업한 원본으로 되돌리기")
     p.add_argument("--data", required=True, help="게임의 Data 폴더")
     p.add_argument("--force", action="store_true", help="패치 후 바뀐 파일도 되돌리기")
@@ -154,7 +210,9 @@ def main(argv=None):
         if args.command == "extract":
             extract(args.korean, args.english, args.out)
         elif args.command == "apply":
-            apply(args.data, args.tables)
+            apply(args.data, args.tables, extra_files=args.extra)
+        elif args.command == "apply-ttw":
+            apply_ttw(args.data, args.tables, args.sst, args.extra)
         else:
             restore(args.data, args.force)
     except (ValueError, OSError) as error:

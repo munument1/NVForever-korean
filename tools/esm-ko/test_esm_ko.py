@@ -7,7 +7,19 @@ from unittest.mock import patch
 import zlib
 
 import esm_ko
-from esm_text import digest, extract_changes, translate
+from esm_text import digest, extract_changes, translate, translate_by_text
+import sst
+
+
+def sst_file(masters, lines):
+    """An xTranslator SSU9 dictionary in the layout sst.py reads."""
+    def text(s):
+        raw = s.encode("utf-16-le")
+        return struct.pack("<I", len(raw)) + raw
+    out = b"SSU9\0" + struct.pack("<I", len(masters)) + b"".join(text(m) for m in masters) + bytes(4)
+    for form, kind, name, en, ko in lines:
+        out += struct.pack("<IBI", 0, 0, form) + kind + name + struct.pack("<HHIH", 0, 1, 0, 0) + text(en) + text(ko)
+    return out
 
 
 def field(tag, value, extended=False):
@@ -70,6 +82,93 @@ class TextTests(unittest.TestCase):
         table = extract_changes(body("머리"), body("Head"))
         self.assertEqual(set(table["records"]["BPTD:00000007"]["values"]), {"BPTN:0"})
 
+    def test_ttw_mode_follows_the_original_file_and_checks_the_english(self):
+        def weapon(form, name, extra=b"", master_list=()):
+            head = b"".join(field(b"MAST", m.encode() + b"\0") + field(b"DATA", bytes(8)) for m in master_list)
+            return record(b"TES4", 0, head) + record(b"WEAP", form, field(b"FULL", name.encode() + b"\0") + extra)
+
+        table = extract_changes(weapon(0x000123, "레이저 소총"), weapon(0x000123, "Laser Rifle"))
+        table["plugin"] = "Fallout3.esm"
+        # TTW's Fallout3.esm: masters in front, so its own records have index 01, and
+        # converted fields differ; the English text still matches.
+        ttw = weapon(0x01000123, "Laser Rifle", field(b"DNAM", b"\1\2"), ["FalloutNV.esm"])
+        result, stats = translate_by_text(ttw, "Fallout3.esm", [table])
+        self.assertEqual(result, weapon(0x01000123, "레이저 소총", field(b"DNAM", b"\1\2"), ["FalloutNV.esm"]))
+        self.assertEqual(stats, {"changed": 1, "dictionary": 0, "shared": 0, "extra": 0, "already": 0, "english_differs": 0})
+        # A FalloutNV.esm record with the same low ID is not Fallout 3's.
+        other = weapon(0x00000123, "Laser Rifle", master_list=["FalloutNV.esm"])
+        self.assertEqual(translate_by_text(other, "Fallout3.esm", [table])[1]["changed"], 0)
+        # TTW changed the English: kept as it is.
+        edited = weapon(0x01000123, "Laser Rifle (TTW)", master_list=["FalloutNV.esm"])
+        result, stats = translate_by_text(edited, "Fallout3.esm", [table])
+        self.assertEqual(result, edited)
+        self.assertEqual(stats["english_differs"], 1)
+        # ... unless a dictionary has that English for that record and field.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "ttw_en_ko.sst"
+            path.write_bytes(sst_file(["FalloutNV.esm", "Fallout3.esm"], [
+                (0x01000123, b"WEAP", b"FULL", "Laser Rifle (TTW)", "레이저 소총 (TTW)"),
+                (0x01000123, b"WEAP", b"FULL", "Untranslated", "Untranslated"),
+                (0x05000001, b"WEAP", b"FULL", "Out of the list", "목록 밖")]))
+            lines = sst.by_text([path])
+        self.assertEqual(lines, {("WEAP", "fallout3.esm", 0x123): {(b"FULL", "Laser Rifle (TTW)"): "레이저 소총 (TTW)"}})
+        result, stats = translate_by_text(edited, "Fallout3.esm", [table], lines)
+        self.assertEqual(result, weapon(0x01000123, "레이저 소총 (TTW)", master_list=["FalloutNV.esm"]))
+        self.assertEqual((stats["dictionary"], stats["english_differs"]), (1, 0))
+
+    def test_ttw_mode_evens_out_quotes_and_shares_one_translation(self):
+        def item(form, text, kind=b"MISC"):
+            return record(b"TES4", 0, b"") + record(kind, form, field(b"FULL", text + b"\0"))
+
+        table = extract_changes(item(1, "아빠의 노트".encode()) + record(b"MISC", 2, field(b"FULL", "왼쪽 집게".encode() + b"\0")),
+                                item(1, b"Dad\x92s Note") + record(b"MISC", 2, field(b"FULL", b"Left Claw\0")))
+        table["plugin"] = "Fallout3.esm"
+        # TTW writes UTF-8 quotes; the same record still matches.
+        ttw = item(1, "Dad’s Note".encode())
+        self.assertEqual(translate_by_text(ttw, "Fallout3.esm", [table])[0], item(1, "아빠의 노트".encode()))
+        # Another record with the same English and field takes the one translation.
+        other = item(0x77, b"Left Claw")
+        result, stats = translate_by_text(other, "TTW.esm", [table])
+        self.assertEqual(result, item(0x77, "왼쪽 집게".encode()))
+        self.assertEqual(stats["shared"], 1)
+        # Not across record types, and not when the same English has two translations.
+        self.assertEqual(translate_by_text(item(0x77, b"Left Claw", b"WEAP"), "TTW.esm", [table])[1]["shared"], 0)
+        twice = dict(table, plugin="Anchorage.esm", records={"MISC:00000002": {"structure": "", "values": {
+            "FULL:0": {"text": "왼 집게발", "nul": True, "en": "Left Claw"}}}})
+        self.assertEqual(translate_by_text(other, "TTW.esm", [table, twice])[1]["shared"], 0)
+
+    def test_a_supplement_fills_english_left_and_apply_reads_it(self):
+        def item(form, text):
+            return record(b"TES4", 0, b"") + record(b"DIAL", form, field(b"TDUM", text + b"\0"))
+
+        extra = {("DIAL", b"TDUM", "Me buy things."): "나 물건 사."}
+        result, stats = translate_by_text(item(5, b"Me buy things."), "FalloutNV.esm", [], None, extra)
+        self.assertEqual(result, item(5, "나 물건 사.".encode()))
+        self.assertEqual(stats["extra"], 1)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "Data").mkdir()
+            (root / "Data/Test.esm").write_bytes(plugin("Quest") + record(b"DIAL", 9, field(b"TDUM", b"Me buy things.\0")))
+            (root / "tables").mkdir()
+            table = extract_changes(plugin("퀘스트"), plugin("Quest"))
+            table["plugin"] = "Test.esm"
+            esm_ko.write_json(root / "tables/Test.esm.json", table)
+            esm_ko.write_json(root / "extra.json", {"format": 1, "lines": [
+                {"record": "DIAL", "field": "TDUM", "en": "Me buy things.", "ko": "나 물건 사."}]})
+            esm_ko.apply(root / "Data", root / "tables", lambda _: None, [root / "extra.json"])
+            self.assertEqual((root / "Data/Test.esm").read_bytes(),
+                             plugin("퀘스트") + record(b"DIAL", 9, field(b"TDUM", "나 물건 사.".encode() + b"\0")))
+
+    def test_a_dictionary_line_is_translated_in_place(self):
+        data = sst_file(["FalloutNV.esm"], [(0x123, b"DIAL", b"TDUM", "Pizza.", "Pizza."),
+                                            (0x124, b"DIAL", b"TDUM", "I with me.", "I with me.")])
+        _, entries = sst.read(data)
+        new = sst.with_translations(data, {entries[0]["ko_at"]: "피자."})
+        _, after = sst.read(new)
+        self.assertEqual([e["ko"] for e in after], ["피자.", "I with me."])
+        strip = lambda e: {k: v for k, v in e.items() if k not in ("ko", "ko_at")}
+        self.assertEqual([strip(e) for e in after], [strip(e) for e in entries])
+
     def test_translation_into_a_long_field(self):
         table = extract_changes(plugin("한" * 30000), plugin("a"))
         result, stats = translate(plugin("a"), table)
@@ -99,7 +198,7 @@ class PatchTests(unittest.TestCase):
             esm_ko.apply(self.data, self.root / "tables", self.logs.append)
         esm_ko.restore(self.data, log=self.logs.append)
         self.assertEqual(target.read_bytes(), plugin("Quest"))
-        self.assertFalse((self.root / "game" / esm_ko.BACKUP / esm_ko.STATE).exists())
+        self.assertFalse((self.data / esm_ko.BACKUP / esm_ko.STATE).exists())
 
     def test_restore_refuses_a_file_changed_after_patching(self):
         esm_ko.apply(self.data, self.root / "tables", self.logs.append)
@@ -114,7 +213,7 @@ class PatchTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 esm_ko.apply(self.data, self.root / "tables", self.logs.append)
         self.assertEqual((self.data / "Test.esm").read_bytes(), plugin("Quest"))
-        self.assertFalse((self.root / "game" / esm_ko.BACKUP / esm_ko.STATE).exists())
+        self.assertFalse((self.data / esm_ko.BACKUP / esm_ko.STATE).exists())
 
     def test_cli_reports_errors(self):
         self.assertEqual(esm_ko.main(["restore", "--data", str(self.data)]), 1)
