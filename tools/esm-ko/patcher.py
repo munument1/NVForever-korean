@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import queue
+import uuid
 
 import esm_ko
 from esm_text import digest
@@ -135,10 +136,25 @@ def install_nvforever(install, home, package, log=print):
     check_engine_version(install / "nvforever.exe")
     payload = [(install / name, (package / "nvforever" / name).read_bytes()) for name in NVF_FILES]
     backup = install / NVF_BACKUP
+    ini = home / "NVForever.ini"
     if (backup / esm_ko.STATE).exists():
         log("기존 한국어 패치를 업데이트합니다. 사용자 설정은 보존합니다.")
-        restore_nvforever(install, log)
-    ini = home / "NVForever.ini"
+        try:
+            previous = esm_ko.read_json(backup / esm_ko.STATE)["entries"]
+            allowed = {p.resolve() for p, _ in payload} | {ini.resolve()}
+            if any(Path(e["path"]).resolve() not in allowed for e in previous):
+                raise ValueError("another installation's backup")
+            restore_nvforever(install, lambda _: None, validate_only=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            # An official update or copied folder may leave an older patch's journal.
+            # Keep it intact, then back up the selected 0.9.0 installation as it is now.
+            archived = install / f"{NVF_BACKUP}-previous-{uuid.uuid4().hex[:12]}"
+            if backup.resolve().parent != install.resolve() or archived.resolve().parent != install.resolve():
+                raise ValueError("백업 경로가 설치 폴더 밖에 있습니다")
+            backup.rename(archived)
+            log(f"이전 백업은 {archived}에 보존합니다. 현재 파일을 새로 백업하여 업데이트합니다.")
+        else:
+            restore_nvforever(install, log)
     targets = payload
     targets.append((ini, ini_with_korean(ini.read_text(encoding="utf-8-sig") if ini.exists() else "")))
     entries = []
@@ -163,7 +179,7 @@ def install_nvforever(install, home, package, log=print):
     log("NVForever 한국어 설치 완료. 런처를 열면 한국어로 나옵니다.")
 
 
-def restore_nvforever(install, log=print, entries=None):
+def restore_nvforever(install, log=print, entries=None, validate_only=False):
     backup = Path(install) / NVF_BACKUP
     state = backup / esm_ko.STATE
     if entries is None:
@@ -171,13 +187,16 @@ def restore_nvforever(install, log=print, entries=None):
             raise ValueError(f"NVForever 설치 기록이 없습니다 ({state})")
         entries = esm_ko.read_json(state)["entries"]
     plans = []
+    allowed_programs = {(Path(install) / name).resolve() for name in NVF_FILES}
     for entry in entries:
         target = Path(entry["path"])
+        is_ini = target.name.lower() == "nvforever.ini"
+        if not is_ini and target.resolve() not in allowed_programs:
+            raise ValueError("다른 설치 폴더의 복원 기록입니다. 선택한 폴더에 한국어 패치를 다시 적용하세요")
         data = target.read_bytes() if target.exists() else None
         current = digest(data) if data is not None else None
         if current == entry["original"]:
             continue  # A previous restore may already have finished this file.
-        is_ini = target.name.lower() == "nvforever.ini"
         if not is_ini and current != entry["patched"]:
             raise ValueError(f"설치 후 바뀐 파일입니다: {target}")
         original = (backup / entry["saved"]).read_bytes() if entry["saved"] is not None else None
@@ -186,6 +205,8 @@ def restore_nvforever(install, log=print, entries=None):
         if is_ini and current != entry["patched"]:
             original = restored_ini(data, original, log)
         plans.append((target, original))
+    if validate_only:
+        return
     for target, data in reversed(plans):
         if data is None:
             target.unlink(missing_ok=True)

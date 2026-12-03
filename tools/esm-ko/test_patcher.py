@@ -176,6 +176,40 @@ class NVForeverTests(unittest.TestCase):
         self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"official engine")
         self.assertEqual((self.install / "nvforever-launcher.exe").read_bytes(), b"official launcher")
 
+    def test_a_compatible_official_update_is_backed_up_instead_of_blocked(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        engine = self.install / "nvforever.exe"
+        engine.write_bytes(b"updated compatible official engine")
+        old_state = (self.install / patcher.NVF_BACKUP / esm_ko.STATE).read_bytes()
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        archived = list(self.install.glob(patcher.NVF_BACKUP + "-previous-*"))
+        self.assertEqual(len(archived), 1)
+        self.assertEqual((archived[0] / esm_ko.STATE).read_bytes(), old_state)
+        self.assertEqual(engine.read_bytes(), b"korean engine")
+        patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertEqual(engine.read_bytes(), b"updated compatible official engine")
+
+    def test_a_copied_installation_never_restores_files_in_the_old_folder(self):
+        import shutil
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        copied = self.root / "copied NVForever"
+        shutil.copytree(self.install, copied)
+        old_state = (self.install / patcher.NVF_BACKUP / esm_ko.STATE).read_bytes()
+        patcher.install_nvforever(copied, self.home, self.package, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"korean engine")
+        self.assertEqual((self.install / patcher.NVF_BACKUP / esm_ko.STATE).read_bytes(), old_state)
+        self.assertEqual(len(list(copied.glob(patcher.NVF_BACKUP + "-previous-*"))), 1)
+
+    def test_an_unreadable_old_journal_is_archived_before_a_fresh_backup(self):
+        backup = self.install / patcher.NVF_BACKUP
+        backup.mkdir()
+        (backup / esm_ko.STATE).write_text("not json", encoding="utf-8")
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        archived = list(self.install.glob(patcher.NVF_BACKUP + "-previous-*"))
+        self.assertEqual((archived[0] / esm_ko.STATE).read_text(encoding="utf-8"), "not json")
+        patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"official engine")
+
     def test_a_failed_copy_puts_everything_back(self):
         real = esm_ko.write_atomic
         calls = []
