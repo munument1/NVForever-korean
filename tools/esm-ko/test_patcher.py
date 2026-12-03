@@ -195,6 +195,9 @@ class NVForeverTests(unittest.TestCase):
         copied = self.root / "copied NVForever"
         shutil.copytree(self.install, copied)
         old_state = (self.install / patcher.NVF_BACKUP / esm_ko.STATE).read_bytes()
+        with self.assertRaises(ValueError):
+            patcher.restore_nvforever(copied, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"korean engine")
         patcher.install_nvforever(copied, self.home, self.package, self.logs.append)
         self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"korean engine")
         self.assertEqual((self.install / patcher.NVF_BACKUP / esm_ko.STATE).read_bytes(), old_state)
