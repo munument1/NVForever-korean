@@ -90,6 +90,40 @@ def ini_with_korean(text):
     return out.getvalue().encode("utf-8")
 
 
+def restored_ini(current, original, log):
+    """Undo only our two settings when the game or player has since edited the INI."""
+    config = configparser.ConfigParser(interpolation=None, strict=False)
+    source = configparser.ConfigParser(interpolation=None, strict=False)
+    config.optionxform = source.optionxform = str
+    try:
+        config.read_string((current or b"").decode("utf-8-sig"))
+        source.read_string((original or b"").decode("utf-8-sig"))
+    except (UnicodeError, configparser.Error):
+        log("설정 파일을 해석할 수 없어 그대로 보존합니다. 실행 파일 복원은 계속합니다.")
+        return current
+    changed = False
+    for section, key, installed in INI_SETTINGS:
+        at = next((s for s in config.sections() if s.lower() == section.lower()), None)
+        old_section = next((s for s in source.sections() if s.lower() == section.lower()), None)
+        old_key = next((k for k in source[old_section] if k.lower() == key.lower()), None) if old_section else None
+        for found in [k for k in config[at] if k.lower() == key.lower()] if at else []:
+            if config[at][found] != installed:
+                continue  # The player chose a different value: keep that too.
+            config.remove_option(at, found)
+            if old_key:
+                config.set(at, old_key, source[old_section][old_key])
+            changed = True
+        if at and not config[at] and not old_section:
+            config.remove_section(at)
+    if not changed:
+        return current
+    if not config.sections() and not config.defaults():
+        return None
+    out = io.StringIO()
+    config.write(out)
+    return out.getvalue().encode("utf-8")
+
+
 # ---- option 3: NVForever ---------------------------------------------------------------
 
 def install_nvforever(install, home, package, log=print):
@@ -98,12 +132,14 @@ def install_nvforever(install, home, package, log=print):
     install, home = Path(install), Path(home)
     if not (install / "nvforever.exe").is_file():
         raise ValueError("nvforever.exe가 있는 NVForever 폴더를 선택하세요")
+    check_engine_version(install / "nvforever.exe")
+    payload = [(install / name, (package / "nvforever" / name).read_bytes()) for name in NVF_FILES]
     backup = install / NVF_BACKUP
     if (backup / esm_ko.STATE).exists():
-        raise ValueError("NVForever 한국어가 이미 설치되어 있습니다. 먼저 복원하세요")
-    check_engine_version(install / "nvforever.exe")
+        log("기존 한국어 패치를 업데이트합니다. 사용자 설정은 보존합니다.")
+        restore_nvforever(install, log)
     ini = home / "NVForever.ini"
-    targets = [(install / name, (package / "nvforever" / name).read_bytes()) for name in NVF_FILES]
+    targets = payload
     targets.append((ini, ini_with_korean(ini.read_text(encoding="utf-8-sig") if ini.exists() else "")))
     entries = []
     try:
@@ -134,17 +170,27 @@ def restore_nvforever(install, log=print, entries=None):
         if not state.exists():
             raise ValueError(f"NVForever 설치 기록이 없습니다 ({state})")
         entries = esm_ko.read_json(state)["entries"]
+    plans = []
     for entry in entries:
         target = Path(entry["path"])
-        current = digest(target.read_bytes()) if target.exists() else None
-        if current not in {entry["patched"], entry["original"]}:
+        data = target.read_bytes() if target.exists() else None
+        current = digest(data) if data is not None else None
+        if current == entry["original"]:
+            continue  # A previous restore may already have finished this file.
+        is_ini = target.name.lower() == "nvforever.ini"
+        if not is_ini and current != entry["patched"]:
             raise ValueError(f"설치 후 바뀐 파일입니다: {target}")
-    for entry in reversed(entries):
-        target = Path(entry["path"])
-        if entry["saved"] is None:
+        original = (backup / entry["saved"]).read_bytes() if entry["saved"] is not None else None
+        if (digest(original) if original is not None else None) != entry["original"]:
+            raise ValueError(f"복원 백업이 손상되었습니다: {target}")
+        if is_ini and current != entry["patched"]:
+            original = restored_ini(data, original, log)
+        plans.append((target, original))
+    for target, data in reversed(plans):
+        if data is None:
             target.unlink(missing_ok=True)
         else:
-            esm_ko.replace_file(backup / entry["saved"], target)
+            esm_ko.write_atomic(target, data)
         log(f"복원  {target}")
     state.unlink(missing_ok=True)
     log("NVForever 복원 완료")

@@ -57,8 +57,7 @@ class NVForeverTests(unittest.TestCase):
         self.assertIn("language = ko", ini)
         self.assertNotIn("Language = en", ini)
         self.assertIn("Path = C:\\FNV", ini)
-        with self.assertRaises(ValueError):
-            patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
         patcher.restore_nvforever(self.install, self.logs.append)
         self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"official engine")
         self.assertFalse((self.install / "lang/ko.toml").exists())
@@ -70,6 +69,112 @@ class NVForeverTests(unittest.TestCase):
         self.assertIn("language = ko", (self.home / "new/NVForever.ini").read_text(encoding="utf-8"))
         patcher.restore_nvforever(self.install, self.logs.append)
         self.assertFalse((self.home / "new/NVForever.ini").exists())
+
+    def test_update_preserves_runtime_settings_and_original_program_backups(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        ini = self.home / "NVForever.ini"
+        ini.write_text(ini.read_text(encoding="utf-8") + "\n[Controls]\nForward=W\n\n[Display]\nResolution=2560x1440\n", encoding="utf-8")
+        (self.package / "nvforever/nvforever.exe").write_bytes(b"new Korean engine")
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"new Korean engine")
+        text = ini.read_text(encoding="utf-8")
+        self.assertIn("Forward = W", text)
+        self.assertIn("Resolution = 2560x1440", text)
+        self.assertIn("language = ko", text)
+        patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"official engine")
+        text = ini.read_text(encoding="utf-8")
+        self.assertIn("Forward = W", text)
+        self.assertIn("Resolution = 2560x1440", text)
+        self.assertIn("Language = en", text)
+        self.assertNotIn("CodePage", text)
+
+    def test_restore_keeps_new_settings_and_a_player_selected_language(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        ini = self.home / "NVForever.ini"
+        ini.write_text(ini.read_text(encoding="utf-8").replace("language = ko", "language = ja") + "\n[Controls]\nForward=Up\n", encoding="utf-8")
+        patcher.restore_nvforever(self.install, self.logs.append)
+        text = ini.read_text(encoding="utf-8")
+        self.assertIn("language = ja", text)
+        self.assertIn("Forward = Up", text)
+
+    def test_restore_keeps_settings_added_to_an_ini_created_by_the_installer(self):
+        ini = self.home / "NVForever.ini"
+        ini.unlink()
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        ini.write_text(ini.read_text(encoding="utf-8") + "\n[Controls]\nForward=W\n", encoding="utf-8")
+        patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertIn("Forward = W", ini.read_text(encoding="utf-8"))
+        self.assertNotIn("CodePage", ini.read_text(encoding="utf-8"))
+
+    def test_restore_preserves_an_unreadable_ini_without_blocking_program_restore(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        ini = self.home / "NVForever.ini"
+        ini.write_bytes(b"a malformed file\xff")
+        patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertEqual(ini.read_bytes(), b"a malformed file\xff")
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"official engine")
+
+    def test_an_incomplete_package_does_not_remove_the_installed_patch(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        (self.package / "nvforever/lang/ko.toml").unlink()
+        with self.assertRaises(FileNotFoundError):
+            patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"korean engine")
+
+    def test_a_failed_update_recovers_original_programs_and_keeps_user_settings_for_retry(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        ini = self.home / "NVForever.ini"
+        ini.write_text(ini.read_text(encoding="utf-8") + "\n[Controls]\nForward=Up\n", encoding="utf-8")
+        (self.package / "nvforever/nvforever-launcher.exe").write_bytes(b"new launcher")
+        real = esm_ko.write_atomic
+
+        def fail_new_launcher(path, data):
+            if data == b"new launcher":
+                raise OSError("locked launcher")
+            real(path, data)
+
+        with patch.object(esm_ko, "write_atomic", side_effect=fail_new_launcher):
+            with self.assertRaises(OSError):
+                patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"official engine")
+        self.assertEqual((self.install / "nvforever-launcher.exe").read_bytes(), b"official launcher")
+        self.assertIn("Forward = Up", ini.read_text(encoding="utf-8"))
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        self.assertEqual((self.install / "nvforever-launcher.exe").read_bytes(), b"new launcher")
+
+    def test_modified_programs_and_corrupt_backups_are_checked_before_any_restore(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        engine = self.install / "nvforever.exe"
+        engine.write_bytes(b"another program")
+        with self.assertRaises(ValueError):
+            patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertEqual((self.install / "nvforever-launcher.exe").read_bytes(), b"korean launcher")
+        engine.write_bytes(b"korean engine")
+        state = esm_ko.read_json(self.install / patcher.NVF_BACKUP / esm_ko.STATE)
+        saved = next(e["saved"] for e in state["entries"] if Path(e["path"]) == engine)
+        (self.install / patcher.NVF_BACKUP / saved).write_bytes(b"damaged backup")
+        with self.assertRaises(ValueError):
+            patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertEqual(engine.read_bytes(), b"korean engine")
+
+    def test_a_partly_completed_restore_can_be_retried(self):
+        patcher.install_nvforever(self.install, self.home, self.package, self.logs.append)
+        real = esm_ko.write_atomic
+        calls = []
+
+        def interrupt(path, data):
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError("interrupted restore")
+            real(path, data)
+
+        with patch.object(esm_ko, "write_atomic", side_effect=interrupt):
+            with self.assertRaises(OSError):
+                patcher.restore_nvforever(self.install, self.logs.append)
+        patcher.restore_nvforever(self.install, self.logs.append)
+        self.assertEqual((self.install / "nvforever.exe").read_bytes(), b"official engine")
+        self.assertEqual((self.install / "nvforever-launcher.exe").read_bytes(), b"official launcher")
 
     def test_a_failed_copy_puts_everything_back(self):
         real = esm_ko.write_atomic
