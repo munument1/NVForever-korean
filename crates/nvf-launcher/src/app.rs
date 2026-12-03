@@ -929,8 +929,8 @@ impl App {
     /// asks), the program found. The program, when the start may go ahead.
     fn ready_to_start(&mut self, bench: bool) -> Option<PathBuf> {
         if matches!(self.upd, Upd::Installing | Upd::Closing) {
-            let then = if bench { "run the benchmark" } else { "play" };
-            self.message = Some((format!("The update is being installed: {then} once it is done."), true));
+            let then = if bench { tr("run the benchmark") } else { tr("play") };
+            self.message = Some((trf("The update is being installed: {then} once it is done.", &[("then", &(then))]), true));
             return None;
         }
         if self.play_dirty_ask {
@@ -938,8 +938,8 @@ impl App {
         } else if self.page_unsaved() {
             self.remember_lists();
             if self.page_unsaved() {
-                let what = if bench { "the benchmark" } else { "the game" };
-                self.message = Some((format!("The mod list could not be stored, so {what} was not started."), true));
+                let what = if bench { tr("the benchmark") } else { tr("the game") };
+                self.message = Some((trf("The mod list could not be stored, so {what} was not started.", &[("what", &(what))]), true));
                 return None;
             }
         }
@@ -960,7 +960,7 @@ impl App {
         }
         let exe = self.exe.clone();
         if exe.is_none() {
-            self.message = Some((format!("{} was not found beside the launcher: pick it on the Game folder page.", launch::GAME_EXE), true));
+            self.message = Some((trf("{arg0} was not found beside the launcher: pick it on the Game folder page.", &[("arg0", &(launch::GAME_EXE))]), true));
         }
         exe
     }
@@ -993,8 +993,8 @@ impl App {
 
     /// The Co-op page: what co-op is, how it is turned on, and Play Co-Op.
     fn coop_page(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Co-op");
-        ui.label(RichText::new(COOP_ABOUT).color(WEAK));
+        ui.heading(tr("Co-op"));
+        ui.label(RichText::new(tr(COOP_ABOUT)).color(WEAK));
         ui.add_space(8.0);
         let running = self.child.is_some() || self.bench.is_some();
         ui.add_enabled_ui(self.exe.is_some() && !running, |ui| {
@@ -1003,11 +1003,11 @@ impl App {
             }
         });
         if self.exe.is_none() {
-            ui.label(RichText::new(format!("{} was not found beside the launcher: pick it on the Game folder page.", launch::GAME_EXE)).color(BAD));
+            ui.label(RichText::new(trf("{arg0} was not found beside the launcher: pick it on the Game folder page.", &[("arg0", &(launch::GAME_EXE))])).color(BAD));
         }
         if let Some(home) = self.home.as_ref() {
             ui.add_space(4.0);
-            ui.label(RichText::new(format!("Co-op uses the game's own saves, settings, mods and logs, in {}", home.root.display())).small().color(WEAK));
+            ui.label(RichText::new(trf("Co-op uses the game's own saves, settings, mods and logs, in {arg0}", &[("arg0", &(home.root.display()))])).small().color(WEAK));
         }
     }
 
@@ -1110,7 +1110,7 @@ impl App {
                     self.bench = Some(press);
                     return true;
                 }
-                Err(e) => (crate::bench::stopped_message(next, total, &format!("{} could not be started: {e}", press.setup.exe.display()), None), true),
+                Err(e) => (crate::bench::stopped_message(next, total, &trf("{arg0} could not be started: {e}", &[("arg0", &(press.setup.exe.display())), ("e", &(e))]), None), true),
             },
             crate::bench::Next::Finished => (crate::bench::finished_message(&press.skips), !press.skips.is_empty()),
             crate::bench::Next::Stopped(suite) => {
@@ -1141,43 +1141,43 @@ impl App {
         let ttw = self.ttw_benchmark();
         let suites = crate::bench::suites(ttw);
         let busy = self.child.is_some() || self.bench.is_some();
-        ui.heading("Benchmark");
-        ui.label(RichText::new(BENCH_ABOUT).color(WEAK));
+        ui.heading(tr("Benchmark"));
+        ui.label(RichText::new(tr(BENCH_ABOUT)).color(WEAK));
         ui.add_space(8.0);
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Run").strong());
+            ui.label(RichText::new(tr("Run")).strong());
             ui.label(bench_scenes_line(ttw));
             ui.add_space(6.0);
-            ui.label(RichText::new("Settings").strong());
+            ui.label(RichText::new(tr("Settings")).strong());
             ui.add_enabled_ui(self.bench.is_none(), |ui| {
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.bench_mine, false, "Fixed look");
+                    ui.radio_value(&mut self.bench_mine, false, tr("Fixed look"));
                     ui.add_enabled_ui(!self.bench_mine, |ui| {
                         for p in [crate::bench::Preset::Vanilla, crate::bench::Preset::Enhanced] {
-                            ui.selectable_value(&mut self.bench_preset, p, p.label());
+                            ui.selectable_value(&mut self.bench_preset, p, tr(p.label()));
                         }
                     });
                 });
-                ui.label(RichText::new(BENCH_FIXED).small().color(WEAK));
-                ui.radio_value(&mut self.bench_mine, true, "My settings");
-                ui.label(RichText::new(BENCH_MINE).small().color(WEAK));
+                ui.label(RichText::new(tr(BENCH_FIXED)).small().color(WEAK));
+                ui.radio_value(&mut self.bench_mine, true, tr("My settings"));
+                ui.label(RichText::new(tr(BENCH_MINE)).small().color(WEAK));
             });
             ui.add_space(6.0);
-            ui.label(RichText::new(BENCH_BASE_ONLY).small().color(WEAK));
+            ui.label(RichText::new(tr(BENCH_BASE_ONLY)).small().color(WEAK));
             if ttw {
-                ui.label(RichText::new(BENCH_TTW_MODS).small().color(WEAK));
+                ui.label(RichText::new(tr(BENCH_TTW_MODS)).small().color(WEAK));
             }
             let minutes: u64 = suites.iter().map(|s| s.minutes()).sum();
-            ui.label(RichText::new(BENCH_TIME.replace("{n}", &minutes.to_string())).small().color(WEAK));
+            ui.label(RichText::new(tr(BENCH_TIME).replace("{n}", &minutes.to_string())).small().color(WEAK));
             ui.add_space(6.0);
             if reports_on(&self.ini_text) {
                 ui.add_enabled_ui(self.bench.is_none(), |ui| {
-                    ui.checkbox(&mut self.bench_upload, BENCH_UPLOAD);
+                    ui.checkbox(&mut self.bench_upload, tr(BENCH_UPLOAD));
                 });
-                ui.label(RichText::new(BENCH_UPLOAD_NOTE).small().color(WEAK));
+                ui.label(RichText::new(tr(BENCH_UPLOAD_NOTE)).small().color(WEAK));
             } else {
-                ui.label(RichText::new(BENCH_UPLOAD_OFF).small().color(WEAK));
+                ui.label(RichText::new(tr(BENCH_UPLOAD_OFF)).small().color(WEAK));
             }
             ui.add_space(8.0);
             let names: Vec<&str> = suites.iter().map(|s| s.name()).collect();
@@ -1188,13 +1188,13 @@ impl App {
                 }
             });
             if self.exe.is_none() {
-                ui.label(RichText::new(format!("{} was not found beside the launcher: pick it on the Game folder page.", launch::GAME_EXE)).color(BAD));
+                ui.label(RichText::new(trf("{arg0} was not found beside the launcher: pick it on the Game folder page.", &[("arg0", &(launch::GAME_EXE))])).color(BAD));
             }
             if let Some(press) = &self.bench {
                 let progress = press.run.lines.iter().rev().find_map(|l| crate::bench::progress(l));
                 ui.add_space(4.0);
                 ui.label(RichText::new(crate::bench::running_line(&press.chain, progress, press.run.started.elapsed())).color(GOLD));
-                ui.label(RichText::new(BENCH_STOP).small().color(WEAK));
+                ui.label(RichText::new(tr(BENCH_STOP)).small().color(WEAK));
             } else if let Some((m, bad)) = &self.bench_said {
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(RichText::new(m).color(if *bad { BAD } else { GOOD })).wrap());
@@ -1205,10 +1205,10 @@ impl App {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Last result").strong());
+                ui.label(RichText::new(tr("Last result")).strong());
                 if let Some(dir) = &benchmarks {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("All results").on_hover_text(dir.display().to_string()).clicked() {
+                        if ui.small_button(tr("All results")).on_hover_text(dir.display().to_string()).clicked() {
                             launch::open_folder(dir);
                         }
                     });
@@ -1216,7 +1216,7 @@ impl App {
             });
             let results = self.bench_results.as_deref().unwrap_or_default();
             if results.is_empty() {
-                ui.label(RichText::new("No result yet.").color(WEAK));
+                ui.label(RichText::new(tr("No result yet.")).color(WEAK));
             }
             let now = std::time::SystemTime::now();
             for (i, (found, text)) in results.iter().enumerate() {
@@ -1224,16 +1224,16 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(found.suite.name()).strong().color(GOLD));
                     ui.label(RichText::new(crate::bench::age(now, found.when)).small().color(WEAK));
-                    if ui.small_button("Open folder").on_hover_text(found.dir.display().to_string()).clicked() {
+                    if ui.small_button(tr("Open folder")).on_hover_text(found.dir.display().to_string()).clicked() {
                         launch::open_folder(&found.dir);
                     }
                 });
                 if let Some(line) = self.bench_uploads.get(&found.dir) {
-                    ui.add(egui::Label::new(RichText::new(format!("Upload: {line}")).small().color(WEAK)).wrap());
+                    ui.add(egui::Label::new(RichText::new(trf("Upload: {line}", &[("line", &(line))])).small().color(WEAK)).wrap());
                 }
                 // The stats table is wide: it scrolls sideways inside the card.
                 egui::ScrollArea::horizontal().id_salt(("bench-result", i)).show(ui, |ui| {
-                    CommonMarkViewer::new().show(ui, &mut self.md, text);
+                    CommonMarkViewer::new().show(ui, &mut self.md, &crate::bench::localized_result(text));
                 });
             }
         });
@@ -1262,9 +1262,9 @@ fn reports_on(text: &str) -> bool {
 /// when TTW is on (no TTW words when it is not).
 fn bench_scenes_line(ttw: bool) -> String {
     use crate::bench::Suite;
-    let nv = format!("The {} New Vegas scenes", Suite::NewVegas.scenes());
+    let nv = trf("The {arg0} New Vegas scenes", &[("arg0", &(Suite::NewVegas.scenes()))]);
     if ttw {
-        format!("{nv}, then the {} {} scenes: two runs, one after the other.", Suite::Ttw.scenes(), Suite::Ttw.name())
+        trf("{nv}, then the {arg0} {arg1} scenes: two runs, one after the other.", &[("nv", &(nv)), ("arg0", &(Suite::Ttw.scenes())), ("arg1", &(Suite::Ttw.name()))])
     } else {
         format!("{nv}.")
     }

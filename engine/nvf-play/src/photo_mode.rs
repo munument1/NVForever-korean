@@ -60,6 +60,7 @@
 //! rest), `tab=<n>`, `select=<row>`, `screen=<file>` (a screenshot of the window as it is,
 //! with the panel, for the docs).
 
+use fnv_util::words::{tr, tr_str};
 use crate::bindings::{Bindings, Control, InputDevice};
 use crate::pad::PadInput;
 use bevy::ecs::system::SystemParam;
@@ -1478,11 +1479,11 @@ fn developed(
             Ok(path) => {
                 info!("photo mode: photo saved: {}", path.display());
                 info!("photo mode: notice: Photo saved");
-                photo.notice = Some(("Photo saved".to_string(), NOTICE_SECONDS));
+                photo.notice = Some((tr("Photo saved").to_string(), NOTICE_SECONDS));
             }
             Err(e) => {
                 warn!("photo mode: the photo was not saved: {e}");
-                photo.notice = Some(("Photo not saved".to_string(), NOTICE_SECONDS));
+                photo.notice = Some((tr("Photo not saved").to_string(), NOTICE_SECONDS));
             }
         }
     }
@@ -1712,18 +1713,18 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
             // The fade (up to SOFT_EDGE x SOFT_SCALE pixels) lies outside the text.
             glass(p, -110.0, -80.0, PANEL_W + 220.0, height + 160.0);
             let mut y = PAD;
-            c.text_in(p, FontKind::Title, "PHOTO MODE", PAD, y - 4.0, false, bright);
-            c.text_in(p, FontKind::Body, "Paused", PAD, y + title_h - 14.0, false, dim);
+            c.text_in(p, FontKind::Title, tr("PHOTO MODE"), PAD, y - 4.0, false, bright);
+            c.text_in(p, FontKind::Body, tr("Paused"), PAD, y + title_h - 14.0, false, dim);
             y += title_h + 30.0;
             // The tabs: the one shown bright and underlined.
             // Spread by their text's widths with even gaps, so four tabs never run together
             // [observed: at even widths, "CAMERA" met "LOOK", photo lights frames 2026-11-19].
-            let widths: Vec<f32> = Tab::ALL.iter().map(|t| c.text_width(FontKind::Menu, t.label())).collect();
+            let widths: Vec<f32> = Tab::ALL.iter().map(|t| c.text_width(FontKind::Menu, tr(t.label()))).collect();
             let gap = ((PANEL_W - 2.0 * PAD - widths.iter().sum::<f32>()) / (Tab::ALL.len() - 1) as f32).max(8.0);
             let mut x = PAD;
             for (t, w) in Tab::ALL.into_iter().zip(widths) {
                 let on = t == tab;
-                c.text_in(p, FontKind::Menu, t.label(), x, y - 6.0, false, if on { bright } else { dim });
+                c.text_in(p, FontKind::Menu, tr(t.label()), x, y - 6.0, false, if on { bright } else { dim });
                 if on {
                     c.image(p, "interface\\shared\\line\\solid.dds", at(x, y + 28.0, w, 3.0), bright);
                 }
@@ -1748,10 +1749,11 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
                     if on {
                         c.text_in(p, FontKind::Menu, ">", PAD - 2.0, y, false, bright);
                     }
-                    c.text_in(p, FontKind::Menu, r.label(), x, y, false, col);
-                    let text = f.lights.text(r);
+                    c.text_in(p, FontKind::Menu, tr(r.label()), x, y, false, col);
+                    let value = f.lights.text(r);
+                    let text = tr_str(&value);
                     if r.slider().is_some() && !none {
-                        c.text_in(p, FontKind::Menu, &text, PANEL_W - PAD, y, true, col);
+                        c.text_in(p, FontKind::Menu, text, PANEL_W - PAD, y, true, col);
                         let ty = y + TRACK_DROP;
                         let share = f.lights.share(r);
                         c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty, track_w, 2.0), dim);
@@ -1779,12 +1781,12 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
                 if on {
                     c.text_in(p, FontKind::Menu, ">", PAD - 2.0, y, false, bright);
                 }
-                c.text_in(p, FontKind::Menu, s.label(), x, y, false, col);
+                c.text_in(p, FontKind::Menu, tr(s.label()), x, y, false, col);
                 if s.choices().is_some() {
                     // A choice: its value between arrows, no track.
-                    c.text_in(p, FontKind::Menu, &format!("< {} >", f.settings.text(s)), PANEL_W - PAD, y, true, col);
+                    c.text_in(p, FontKind::Menu, &format!("< {} >", tr_str(&f.settings.text(s))), PANEL_W - PAD, y, true, col);
                 } else {
-                    c.text_in(p, FontKind::Menu, &f.settings.text(s), PANEL_W - PAD, y, true, col);
+                    c.text_in(p, FontKind::Menu, tr_str(&f.settings.text(s)), PANEL_W - PAD, y, true, col);
                     let ty = y + TRACK_DROP;
                     c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty, track_w, 2.0), dim);
                     let share = f.settings.share(s);
@@ -1796,7 +1798,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
             let used = if lights_tab { most } else { rows.len() as f32 };
             y += (most - used) * ROW_STEP + 14.0;
             for line in help {
-                c.text_in(p, FontKind::Body, line, PAD, y, false, dim);
+                c.text_in(p, FontKind::Body, tr(line), PAD, y, false, dim);
                 y += help_step;
             }
         });

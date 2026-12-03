@@ -7,6 +7,7 @@
 //! order, then the TTW scenes, as two driver processes one after the other [design, #5085:
 //! the engine runs one selection a process]. Each run names its own result folder.
 
+use fnv_util::words::{tr, tr_str, trf};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -117,8 +118,8 @@ pub enum Look {
 impl Look {
     pub fn label(self) -> String {
         match self {
-            Look::Fixed(p) => format!("Fixed look: {}", p.label()),
-            Look::Mine => "My settings".to_string(),
+            Look::Fixed(p) => trf("Fixed look: {preset}", &[("preset", &tr(p.label()))]),
+            Look::Mine => tr("My settings").to_string(),
         }
     }
 }
@@ -289,7 +290,7 @@ pub fn window_closed(reason: &str, out: &Path) -> bool {
 /// driver's reason.
 pub fn stop_reason(reason: &str, out: &Path) -> String {
     if window_closed(reason, out) {
-        "its window was closed before the scene finished".to_string()
+        tr("its window was closed before the scene finished").to_string()
     } else {
         reason.to_string()
     }
@@ -305,7 +306,7 @@ pub fn skipped(lines: &[String]) -> Vec<(&str, &str)> {
 /// (each reason said once), so a run of skipped scenes is not a plain "finished".
 pub fn finished_message(skips: &[(String, String)]) -> String {
     if skips.is_empty() {
-        return "Benchmark finished.".to_string();
+        return tr("Benchmark finished.").to_string();
     }
     let ids: Vec<&str> = skips.iter().map(|(id, _)| id.as_str()).collect();
     let mut why: Vec<&str> = Vec::new();
@@ -315,7 +316,7 @@ pub fn finished_message(skips: &[(String, String)]) -> String {
             why.push(w);
         }
     }
-    format!("Benchmark finished, but it skipped {}: {}.", ids.join(", "), why.join("; "))
+    trf("Benchmark finished, but it skipped {arg0}: {arg1}.", &[("arg0", &(ids.join(", "))), ("arg1", &(why.join("; ")))])
 }
 
 /// How long a run that ended may wait for the last of its lines (the reader stops at the
@@ -394,21 +395,21 @@ impl Chain {
 /// being measured and how long it has been going.
 pub fn running_line(chain: &Chain, progress: Option<&str>, elapsed: Duration) -> String {
     let (at, of) = chain.position();
-    let lead = if of > 1 { format!("Run {at} of {of}, {}", chain.suite().name()) } else { chain.suite().name().to_string() };
+    let lead = if of > 1 { trf("Run {at} of {of}, {arg0}", &[("at", &(at)), ("of", &(of)), ("arg0", &(chain.suite().name()))]) } else { chain.suite().name().to_string() };
     let what = match progress {
-        Some(p) => format!("measuring {p}…"),
-        None => "starting…".to_string(),
+        Some(p) => trf("measuring {p}…", &[("p", &(p))]),
+        None => tr("starting…").to_string(),
     };
-    format!("{lead}: {what}  {} min", elapsed.as_secs() / 60)
+    trf("{lead}: {what}  {arg0} min", &[("lead", &(lead)), ("what", &(what)), ("arg0", &(elapsed.as_secs() / 60))])
 }
 
 /// Why a run ended without its result when the driver said nothing: its exit.
 pub fn exit_reason(code: Option<i32>, success: bool) -> String {
     match code {
-        _ if success => "it ended without writing a result".to_string(),
-        Some(c) if !(-255..=255).contains(&c) => format!("it ended with exit code 0x{:08X}", c as u32),
-        Some(c) => format!("it ended with exit code {c}"),
-        None => "it ended with no exit code".to_string(),
+        _ if success => tr("it ended without writing a result").to_string(),
+        Some(c) if !(-255..=255).contains(&c) => trf("it ended with exit code 0x{arg0}", &[("arg0", &(format!("{:08X}", c as u32)))]),
+        Some(c) => trf("it ended with exit code {c}", &[("c", &(c))]),
+        None => tr("it ended with no exit code").to_string(),
     }
 }
 
@@ -417,12 +418,12 @@ pub fn exit_reason(code: Option<i32>, success: bool) -> String {
 pub fn stopped_message(suite: Suite, total: usize, reason: &str, kept: Option<&Path>) -> String {
     let reason = reason.trim().trim_end_matches('.');
     let mut m = match (total > 1, suite) {
-        (true, Suite::NewVegas) => format!("The benchmark stopped in its New Vegas run, so the Tale of Two Wastelands run was not started: {reason}."),
-        (true, Suite::Ttw) => format!("The benchmark stopped in its Tale of Two Wastelands run (the New Vegas result is kept): {reason}."),
-        (false, _) => format!("The benchmark stopped: {reason}."),
+        (true, Suite::NewVegas) => trf("The benchmark stopped in its New Vegas run, so the Tale of Two Wastelands run was not started: {reason}.", &[("reason", &(reason))]),
+        (true, Suite::Ttw) => trf("The benchmark stopped in its Tale of Two Wastelands run (the New Vegas result is kept): {reason}.", &[("reason", &(reason))]),
+        (false, _) => trf("The benchmark stopped: {reason}.", &[("reason", &(reason))]),
     };
     if let Some(dir) = kept {
-        m.push_str(&format!(" Finished scenes are kept in {}.", dir.display()));
+        m.push_str(&trf(" Finished scenes are kept in {arg0}.", &[("arg0", &(dir.display()))]));
     }
     m
 }
@@ -462,21 +463,81 @@ pub fn read_result(dir: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Translate the result card's headings and table labels, leaving the report on disk intact.
+pub fn localized_result(text: &str) -> String {
+    result_text(text, |s| tr_str(s).to_string())
+}
+
+fn result_text(text: &str, translate: impl Fn(&str) -> String) -> String {
+    const LABELS: &[&str] = &[
+        "NVForever benchmark", "Average FPS by preset", "Engine timings and memory", "Procedural workloads",
+        "Preset", "Scene", "Frames", "Seconds", "Avg FPS", "Median FPS", "p95 ms", "p99 ms",
+        "1% low FPS", "0.1% low FPS", ">33.3 ms", ">50 ms", "Load s", "Warmup s",
+        "Main ms", "Render ms", "GPU wall ms", "GPU samples", "Peak cells", "Peak entities",
+        "Peak VRAM MiB", "Upscaler", "Mesh instances", "Rigs", "Lights", "Shadow lights",
+        "Blended layers", "Bodies", "Mean physics step ms", "Overall", "vanilla", "enhanced",
+    ];
+    let label = |s: &str| if LABELS.contains(&s) { translate(s) } else { s.to_string() };
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let end = if line.ends_with("\r\n") { "\r\n" } else if line.ends_with('\n') { "\n" } else { "" };
+        let body = line.trim_end_matches(['\r', '\n']);
+        if let Some((hashes, title)) = body.split_once(' ').filter(|(h, _)| !h.is_empty() && h.chars().all(|c| c == '#')) {
+            out.push_str(&format!("{hashes} {}", label(title)));
+        } else if body.starts_with('|') {
+            for (i, cell) in body.split('|').enumerate() {
+                if i != 0 { out.push('|'); }
+                let value = cell.trim();
+                if !value.is_empty() && LABELS.contains(&value) {
+                    let left = cell.len() - cell.trim_start().len();
+                    let right = cell.trim_end().len();
+                    out.push_str(&cell[..left]);
+                    out.push_str(&label(value));
+                    out.push_str(&cell[right..]);
+                } else {
+                    out.push_str(cell);
+                }
+            }
+        } else {
+            out.push_str(body);
+        }
+        out.push_str(end);
+    }
+    out
+}
+
 /// How long ago `when` was, in our own words.
 pub fn age(now: SystemTime, when: SystemTime) -> String {
     let secs = now.duration_since(when).map_or(0, |d| d.as_secs());
-    let plural = |n: u64, one: &str| if n == 1 { format!("1 {one} ago") } else { format!("{n} {one}s ago") };
-    match secs {
-        0..60 => "just now".to_string(),
-        60..3600 => plural(secs / 60, "minute"),
-        3600..86400 => plural(secs / 3600, "hour"),
-        _ => plural(secs / 86400, "day"),
-    }
+    let (n, one, many) = match secs {
+        0..60 => return tr("just now").to_string(),
+        60..3600 => (secs / 60, "{n} minute ago", "{n} minutes ago"),
+        3600..86400 => (secs / 3600, "{n} hour ago", "{n} hours ago"),
+        _ => (secs / 86400, "{n} day ago", "{n} days ago"),
+    };
+    trf(if n == 1 { one } else { many }, &[("n", &n)])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_card_translates_labels_without_changing_numbers_or_metadata() {
+        let input = "# NVForever benchmark\r\n\r\nEngine 0.9.0 (abc)\r\n| Preset | Scene | Avg FPS |\r\n| --- | --- | ---: |\r\n| vanilla | goodsprings-day | 123.45 |\r\n";
+        let shown = result_text(input, |s| match s {
+            "NVForever benchmark" => "NVForever 벤치마크".into(),
+            "Avg FPS" => "평균 FPS".into(),
+            "vanilla" => "기본".into(),
+            _ => s.into(),
+        });
+        assert!(shown.contains("# NVForever 벤치마크\r\n"));
+        assert!(shown.contains("| Preset | Scene | 평균 FPS |"));
+        assert!(shown.contains("| 기본 | goodsprings-day | 123.45 |\r\n"));
+        assert!(shown.contains("Engine 0.9.0 (abc)\r\n"));
+        assert_eq!(result_text(input, str::to_string), input);
+        assert_eq!(result_text("# Custom title\n|  한글  |", str::to_string), "# Custom title\n|  한글  |");
+    }
 
     fn out() -> PathBuf {
         PathBuf::from("home").join("benchmarks").join("id")
