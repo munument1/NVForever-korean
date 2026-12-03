@@ -11741,7 +11741,7 @@ expect = [
   { re = 'test aid NVF_PLAY_TEST_PHOTO: light 1 now at .* direction [+-]\d+ tilt [+-]\d+', label = "the camera's inputs move and aim the light" },
   { text = "test aid NVF_PLAY_TEST_PHOTO: the camera stands still while a light is edited", label = "the camera does not move while a light is edited" },
   { re = 'photo mode: light editing ends; the camera is back at', min = 2, label = "leaving editing gives the camera back" },
-  "test aid NVF_PLAY_TEST_PHOTO: light Type pressed: Point",
+  "test aid NVF_PLAY_TEST_PHOTO: light Type pressed: Point light",
   { re = 'photo lights: light 2 drawn \(Point', label = "the second light is a point light" },
   { re = 'photo mode: photo saved: .*\.png', label = "the PNG is written" },
   "photo mode: 2 photo lights removed",

@@ -384,8 +384,8 @@ impl PhotoLights {
             Row::Remove => "Remove".into(),
             Row::On => off_on(l.on),
             Row::Kind => match l.kind {
-                Kind::Point => "Point".into(),
-                Kind::Spot => "Spot".into(),
+                Kind::Point => "Point light".into(),
+                Kind::Spot => "Spot light".into(),
             },
             Row::Hue => format!("{:.0}", l.hue),
             Row::Saturation => format!("{:.0}%", l.saturation * 100.0),
@@ -515,7 +515,7 @@ mod tests {
         assert!(s.current().unwrap().saturation.is_finite());
         s.step(Row::Kind, 1.0);
         assert_eq!(s.current().unwrap().kind, Kind::Point);
-        assert_eq!(s.text(Row::Kind), "Point");
+        assert_eq!(s.text(Row::Kind), "Point light");
     }
 
     #[test]

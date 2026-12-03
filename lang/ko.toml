@@ -2994,3 +2994,7 @@ name = "한국어"
 "With the bottom swipe on, drag the Pip-Boy arm up or down directly. Release settles open or closed." = "하단 밀기를 켜면 핍보이를 찬 팔을 직접 위아래로 끌 수 있습니다. 놓으면 열리거나 닫힌 상태로 고정합니다."
 "With touch dialogue, Field Notes, Retro Console and Wrist Terminal sit on one side and frame the speaker on the other. Standard keeps the speaker centered; Classic keeps its own framing." = "터치 대화의 현장 수첩·레트로 콘솔·손목 단말기는 화면 한쪽에 놓고 대화 상대를 반대쪽에 표시합니다. 표준은 상대를 중앙에, 클래식은 자체 구도로 표시합니다."
 "World touch confirmation" = "세계 상호작용 터치 확인"
+
+# Light types use distinct labels from the Point input gesture.
+"Point light" = "점광원"
+"Spot light" = "집중광"
