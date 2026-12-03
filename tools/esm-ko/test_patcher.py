@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+import os
 
 import esm_ko
 import patcher
@@ -30,6 +31,12 @@ class EngineVersionTests(unittest.TestCase):
 
 class NVForeverTests(unittest.TestCase):
     def setUp(self):
+        # Keep the Windows release's existing regression cases on both test hosts.
+        programs = ["nvforever.exe", "nvforever-launcher.exe"]
+        for name, value in [("PROGRAMS", programs), ("NVF_FILES", programs + ["lang/ko.toml"])]:
+            setting = patch.object(patcher, name, value)
+            setting.start()
+            self.addCleanup(setting.stop)
         version_check = patch.object(patcher, "check_engine_version")
         version_check.start()
         self.addCleanup(version_check.stop)
@@ -236,6 +243,94 @@ class NVForeverTests(unittest.TestCase):
             patcher.nv_data(self.root)
         with self.assertRaises(ValueError):
             patcher.ttw_folder(self.root)
+
+
+@unittest.skipIf(os.name == "nt", "native Linux permissions and paths")
+class LinuxTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.install = self.root / "NVForever"
+        self.install.mkdir()
+        self.package = self.root / "package"
+        self.home = self.root / "home"
+        for name, data in [("nvforever", b"original engine"), ("nvforever-launcher", b"original launcher")]:
+            (self.install / name).write_bytes(data)
+            (self.install / name).chmod(0o750)
+        for name in patcher.NVF_FILES:
+            p = self.package / "nvforever" / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"new data")
+        mocked = patch.object(patcher, "check_engine_version")
+        mocked.start()
+        self.addCleanup(mocked.stop)
+
+    def test_native_install_update_restore_preserves_executable_permissions(self):
+        patcher.install_nvforever(self.install, self.home, self.package, lambda _: None)
+        for name in patcher.PROGRAMS:
+            self.assertEqual((self.install / name).stat().st_mode & 0o777, 0o750)
+        self.assertTrue((self.install / "fonts/cjk-fallback.otf").exists())
+        (self.package / "nvforever/nvforever").write_bytes(b"newer engine")
+        patcher.install_nvforever(self.install, self.home, self.package, lambda _: None)
+        patcher.restore_nvforever(self.install, lambda _: None)
+        self.assertEqual((self.install / "nvforever").read_bytes(), b"original engine")
+        self.assertEqual((self.install / "nvforever").stat().st_mode & 0o777, 0o750)
+        self.assertFalse((self.install / "fonts/cjk-fallback.otf").exists())
+
+    def test_a_missing_launcher_is_installed_with_owner_execute_permission(self):
+        (self.install / "nvforever-launcher").unlink()
+        patcher.install_nvforever(self.install, self.home, self.package, lambda _: None)
+        self.assertTrue(os.access(self.install / "nvforever-launcher", os.X_OK))
+        patcher.restore_nvforever(self.install, lambda _: None)
+        self.assertFalse((self.install / "nvforever-launcher").exists())
+
+    def test_atomic_write_preserves_non_executable_data_permissions(self):
+        p = self.root / "test.ini"
+        p.write_bytes(b"original")
+        p.chmod(0o640)
+        esm_ko.write_atomic(p, b"new")
+        self.assertEqual(p.stat().st_mode & 0o777, 0o640)
+
+    def test_linux_home_follows_engine_environment_priority(self):
+        with patch.dict(os.environ, {"NVFOREVER_HOME": "", "XDG_DATA_HOME": str(self.root)}, clear=False):
+            self.assertEqual(patcher.nvforever_home(), self.root / "nvforever")
+        with patch.dict(os.environ, {"NVFOREVER_HOME": str(self.home), "XDG_DATA_HOME": str(self.root)}, clear=False):
+            self.assertEqual(patcher.nvforever_home(), self.home)
+        with patch.dict(os.environ, {"NVFOREVER_HOME": "", "XDG_DATA_HOME": "relative"}, clear=False), patch.object(Path, "home", return_value=self.root):
+            self.assertEqual(patcher.nvforever_home(), self.root / ".local/share/nvforever")
+
+    def test_steam_library_on_another_disk_is_found(self):
+        library = self.root / "other drive"
+        data = library / "steamapps/common/Fallout New Vegas/Data"
+        data.mkdir(parents=True)
+        (data / "FalloutNV.esm").write_bytes(b"synthetic")
+        steam = self.root / ".local/share/Steam/steamapps"
+        steam.mkdir(parents=True)
+        (steam / "libraryfolders.vdf").write_text('"libraryfolders" { "0" { "path" "' + str(library) + '" } }', encoding="utf-8")
+        with patch.object(Path, "home", return_value=self.root):
+            self.assertEqual(patcher.new_vegas_folder(), str(data.parent))
+
+
+
+    def test_lowercase_linux_data_and_masters_are_accepted(self):
+        data = self.root / "data"
+        data.mkdir()
+        (data / "falloutnv.esm").write_bytes(b"synthetic")
+        (data / "taleoftwowastelands.esm").write_bytes(b"synthetic")
+        self.assertEqual(patcher.nv_data(self.root), data)
+        self.assertEqual(patcher.ttw_folder(data), data)
+        self.assertEqual(esm_ko.plugin_path(data, "FalloutNV.esm").name, "falloutnv.esm")
+        (data / "FalloutNV.esm").write_bytes(b"another")
+        with self.assertRaises(ValueError):
+            esm_ko.plugin_path(data, "FalloutNV.esm")
+
+
+    def test_tilde_paths_are_expanded_before_install_and_restore(self):
+        with patch.dict(os.environ, {"HOME": str(self.root)}):
+            patcher.install_nvforever("~/NVForever", "~/home", self.package, lambda _: None)
+            patcher.restore_nvforever("~/NVForever", lambda _: None)
+        self.assertEqual((self.install / "nvforever").read_bytes(), b"original engine")
 
 
 if __name__ == "__main__":

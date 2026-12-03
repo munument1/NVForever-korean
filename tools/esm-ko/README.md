@@ -25,6 +25,8 @@
 패쳐 만들기: `build_package.py`로 `package/`를 만든 뒤 `python -m PyInstaller patcher.spec`.
 빌드 환경에는 `pyinstaller`와 EXE 아이콘 변환용 `pillow`가 필요합니다. 설치기 실행에는 별도 Python 설치가 필요하지 않습니다.
 
+Linux 네이티브 설치·경로·폰트·빌드 방법은 [Linux 안내](../../docs/korean-linux.md)를 참고하세요.
+
 ## 명령줄 도구 (`esm_ko.py`)
 
 한국어로 번역된 ESM과 영문 원본 ESM을 비교해 **번역된 문자열만** 번역 표로 뽑고,

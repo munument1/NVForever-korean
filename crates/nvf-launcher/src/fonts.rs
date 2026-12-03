@@ -54,6 +54,13 @@ pub fn install(ctx: &egui::Context) {
         Some(home.root.join(path))
     });
     let data = configured.and_then(|p| std::fs::read(p).ok()).or_else(|| {
+        #[cfg(target_os = "linux")]
+        {
+            let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("fonts/cjk-fallback.otf"))).and_then(|path| std::fs::read(path).ok());
+            if bundled.is_some() {
+                return bundled;
+            }
+        }
         if cfg!(windows) && fnv_util::words::language() == "ko" {
             let windows = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
             std::fs::read(windows.join("Fonts/malgun.ttf")).ok()
@@ -65,6 +72,17 @@ pub fn install(ctx: &egui::Context) {
         fonts.font_data.insert("cjk".into(), Arc::new(FontData::from_owned(data)));
         for family in fonts.families.values_mut() {
             family.push("cjk".into());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut paths: Vec<PathBuf> = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("fonts/cjk-universal.otf"))).into_iter().collect();
+        paths.extend(["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"].map(PathBuf::from));
+        if let Some(data) = paths.into_iter().find_map(|path| std::fs::read(path).ok()) {
+            fonts.font_data.insert("cjk-universal".into(), Arc::new(FontData::from_owned(data)));
+            for family in fonts.families.values_mut() {
+                family.push("cjk-universal".into());
+            }
         }
     }
     ctx.set_fonts(fonts);

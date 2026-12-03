@@ -85,7 +85,9 @@ fn system_paths() -> Vec<PathBuf> {
 
 #[cfg(target_os = "linux")]
 fn system_paths() -> Vec<PathBuf> {
-    [
+    let mut paths: Vec<PathBuf> = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("fonts/cjk-fallback.otf"))).into_iter().collect();
+    paths.extend(std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("fonts/cjk-universal.otf"))));
+    paths.extend([
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
@@ -93,7 +95,8 @@ fn system_paths() -> Vec<PathBuf> {
         "/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
     ]
     .map(PathBuf::from)
-    .into()
+    );
+    paths
 }
 
 #[cfg(target_os = "macos")]
@@ -250,9 +253,12 @@ impl SourcePaths {
                         "interface: CjkFontPath cannot be read as a font: {}",
                         path.display()
                     );
+                    #[cfg(target_os = "linux")]
+                    return Self::System.load();
+                    #[cfg(not(target_os = "linux"))]
                     return None;
                 };
-                return Some(LoadedFont { font, rest: None });
+                return Some(LoadedFont { font, rest: if cfg!(target_os = "linux") { Some(Self::System) } else { None } });
             }
         };
         let font = paths.find_map(|path| FontFile::read(&path))?;

@@ -17,12 +17,16 @@ import sys
 import threading
 import queue
 import uuid
+import re
 
 import esm_ko
 from esm_text import digest
 
 NVF_BACKUP = "nvf-korean-backup"
-NVF_FILES = ["nvforever.exe", "nvforever-launcher.exe", "lang/ko.toml"]
+PROGRAMS = [name + (".exe" if os.name == "nt" else "") for name in ("nvforever", "nvforever-launcher")]
+NVF_FILES = PROGRAMS + ["lang/ko.toml"]
+if os.name != "nt":
+    NVF_FILES += ["fonts/cjk-fallback.otf", "fonts/OFL.txt", "fonts/cjk-universal.otf", "fonts/Noto-OFL.txt"]
 INI_SETTINGS = [("Text", "CodePage", "65001"), ("Settings", "language", "ko")]
 
 
@@ -68,12 +72,34 @@ def new_vegas_folder():
                     return winreg.QueryValueEx(k, "Installed Path")[0].rstrip("\\")
             except OSError:
                 pass
-    return r"C:\Program Files (x86)\Steam\steamapps\common\Fallout New Vegas"
+        return r"C:\Program Files (x86)\Steam\steamapps\common\Fallout New Vegas"
+    home = Path.home()
+    roots = [home / ".local/share/Steam", home / ".steam/steam", home / ".var/app/com.valvesoftware.Steam/data/Steam"]
+    libraries = list(roots)
+    for root in roots:
+        try:
+            text = (root / "steamapps/libraryfolders.vdf").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        libraries.extend(Path(path.replace("\\\\", "\\")) for path in re.findall(r'"path"\s*"([^"\n]+)"', text))
+    for library in libraries:
+        game = library / "steamapps/common/Fallout New Vegas"
+        try:
+            nv_data(game)
+            return str(game)
+        except (OSError, ValueError):
+            continue
+    return ""
 
 
 def nvforever_home():
     home = os.environ.get("NVFOREVER_HOME", "").strip()
-    return Path(home) if home else documents_dir() / "My Games" / "NVForever"
+    if home:
+        return Path(home)
+    if os.name == "nt":
+        return documents_dir() / "My Games" / "NVForever"
+    data = Path(os.environ.get("XDG_DATA_HOME", ""))
+    return (data if data.is_absolute() else Path.home() / ".local/share") / "nvforever"
 
 
 def ini_with_korean(text):
@@ -130,10 +156,10 @@ def restored_ini(current, original, log):
 def install_nvforever(install, home, package, log=print):
     """Copy the Korean build and ko.toml into `install`, set NVForever.ini in `home`.
     Every file it replaces is copied to install/nvf-korean-backup first."""
-    install, home = Path(install), Path(home)
-    if not (install / "nvforever.exe").is_file():
-        raise ValueError("nvforever.exe가 있는 NVForever 폴더를 선택하세요")
-    check_engine_version(install / "nvforever.exe")
+    install, home = Path(install).expanduser().resolve(), Path(home).expanduser().resolve()
+    if not (install / PROGRAMS[0]).is_file():
+        raise ValueError(f"{PROGRAMS[0]}가 있는 NVForever 폴더를 선택하세요")
+    check_engine_version(install / PROGRAMS[0])
     payload = [(install / name, (package / "nvforever" / name).read_bytes()) for name in NVF_FILES]
     backup = install / NVF_BACKUP
     ini = home / "NVForever.ini"
@@ -170,6 +196,8 @@ def install_nvforever(install, home, package, log=print):
                             "original": digest(old) if old is not None else None, "patched": digest(data)})
             esm_ko.write_json(backup / esm_ko.STATE, {"format": 1, "entries": entries})
             esm_ko.write_atomic(target, data)
+            if os.name != "nt" and target in {install / name for name in PROGRAMS}:
+                target.chmod(target.stat().st_mode | 0o100)
             log(f"설치  {target}")
     except BaseException:
         if entries:
@@ -180,7 +208,8 @@ def install_nvforever(install, home, package, log=print):
 
 
 def restore_nvforever(install, log=print, entries=None, validate_only=False):
-    backup = Path(install) / NVF_BACKUP
+    install = Path(install).expanduser().resolve()
+    backup = install / NVF_BACKUP
     state = backup / esm_ko.STATE
     if entries is None:
         if not state.exists():
@@ -220,15 +249,19 @@ def restore_nvforever(install, log=print, entries=None, validate_only=False):
 # ---- options 1 and 2 -------------------------------------------------------------------
 
 def nv_data(game):
-    data = Path(game) / "Data"
-    if not (data / "FalloutNV.esm").is_file():
+    game = Path(game).expanduser().resolve()
+    candidates = [p for p in game.iterdir() if p.is_dir() and p.name.casefold() == "data"] if game.is_dir() else []
+    if len(candidates) > 1:
+        raise ValueError("Data와 data 폴더가 함께 있습니다. 사용할 게임 데이터 폴더를 먼저 정리하세요")
+    data = candidates[0] if candidates else game / "Data"
+    if not data.is_dir() or esm_ko.plugin_path(data, "FalloutNV.esm") is None:
         raise ValueError("Data\\FalloutNV.esm이 있는 New Vegas 게임 폴더를 선택하세요")
     return data
 
 
 def ttw_folder(folder):
-    folder = Path(folder)
-    if not (folder / "TaleOfTwoWastelands.esm").is_file():
+    folder = Path(folder).expanduser().resolve()
+    if not folder.is_dir() or esm_ko.plugin_path(folder, "TaleOfTwoWastelands.esm") is None:
         raise ValueError("TaleOfTwoWastelands.esm이 있는 TTW 폴더를 선택하세요")
     return folder
 
@@ -244,11 +277,31 @@ def install_ttw(folder, package, log=print):
 
 # ---- window ----------------------------------------------------------------------------
 
+def register_private_font(package):
+    """Make the bundled Linux font available to this process without installing it system-wide."""
+    if os.name == "nt":
+        return
+    import ctypes
+    import ctypes.util
+    try:
+        library = ctypes.CDLL(ctypes.util.find_library("fontconfig") or "libfontconfig.so.1")
+        library.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        library.FcConfigAppFontAddFile.restype = ctypes.c_int
+        for name in ("cjk-fallback.otf", "cjk-universal.otf"):
+            font = package / "nvforever/fonts" / name
+            if font.is_file():
+                library.FcConfigAppFontAddFile(None, os.fsencode(font))
+    except OSError:
+        pass  # Tk can still use an installed Korean font.
+
+
 def gui():
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
+    from tkinter import font as tkfont
 
     package = package_dir()
+    register_private_font(package)
     root = tk.Tk()
     root.title("NVForever 한국어 설치기")
     height = min(740, max(680, root.winfo_screenheight() - 100))
@@ -257,7 +310,9 @@ def gui():
     bg, panel, field = "#15191e", "#1d232a", "#101419"
     text, muted, accent, edge = "#e8edf2", "#b1bdca", "#f1b74a", "#465361"
     root.configure(background=bg)
-    root.option_add("*Font", ("맑은 고딕", 10))
+    available = set(tkfont.families(root))
+    face = next((name for name in ("맑은 고딕", "Malgun Gothic", "Pretendard", "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic") if name in available), "DejaVu Sans")
+    root.option_add("*Font", (face, 10))
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure("TFrame", background=bg)
@@ -270,7 +325,7 @@ def gui():
     style.map("TEntry", bordercolor=[("focus", accent)], foreground=[("disabled", muted)],
               fieldbackground=[("disabled", "#252d36")])
     style.configure("Option.TCheckbutton", background=panel, foreground=text,
-                    font=("맑은 고딕", 12, "bold"), padding=(0, 2), focuscolor=accent)
+                    font=(face, 12, "bold"), padding=(0, 2), focuscolor=accent)
     style.map("Option.TCheckbutton", background=[("active", panel)],
               foreground=[("disabled", muted), ("selected", accent)])
     style.configure("TButton", background="#2a333e", foreground=text, bordercolor=edge,
@@ -278,7 +333,7 @@ def gui():
     style.map("TButton", background=[("active", "#394757"), ("pressed", "#222a33")],
               foreground=[("disabled", muted)])
     style.configure("Primary.TButton", background=accent, foreground=field, bordercolor=accent,
-                    lightcolor=accent, darkcolor=accent, font=("맑은 고딕", 10, "bold"), padding=(22, 9))
+                    lightcolor=accent, darkcolor=accent, font=(face, 10, "bold"), padding=(22, 9))
     style.map("Primary.TButton", background=[("disabled", "#36404c"), ("pressed", "#d69c36"),
               ("active", "#ffcc70")], foreground=[("disabled", "#b1bdca")], bordercolor=[("disabled", edge)],
               lightcolor=[("disabled", edge)], darkcolor=[("disabled", edge)], focuscolor=[("disabled", edge)])
@@ -300,7 +355,7 @@ def gui():
     root.iconphoto(True, icon)
     mark = icon.subsample(2, 2)
     ttk.Label(header, image=mark).pack(side="left", padx=(0, 10))
-    ttk.Label(header, text="NVForever 한국어 설치기", font=("맑은 고딕", 21, "bold")).pack(side="left")
+    ttk.Label(header, text="NVForever 한국어 설치기", font=(face, 21, "bold")).pack(side="left")
     ttk.Label(header, text="NVForever 0.9.0", foreground=accent).pack(side="right")
     ttk.Label(frame, text="필요한 항목을 선택하세요. 변경 전 백업하며, 선택한 항목만 적용하거나 복원합니다.",
               style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(8, 14))
@@ -408,7 +463,7 @@ def gui():
     buttons.extend([apply_button, restore_button])
     log_heading = ttk.Frame(frame)
     log_heading.grid(row=4, column=0, sticky="ew", pady=(0, 7))
-    ttk.Label(log_heading, text="작업 기록", font=("맑은 고딕", 10, "bold")).pack(side="left")
+    ttk.Label(log_heading, text="작업 기록", font=(face, 10, "bold")).pack(side="left")
     status_label = ttk.Label(log_heading, textvariable=status, style="Muted.TLabel")
     status_label.pack(side="right")
     log_frame = ttk.Frame(frame)
@@ -418,7 +473,7 @@ def gui():
     output = tk.Text(log_frame, height=4, wrap="word", background=field, foreground=text,
                      insertbackground=accent, selectbackground="#71501d", selectforeground="#ffffff",
                      borderwidth=0, highlightthickness=1, highlightbackground=edge, highlightcolor=accent,
-                     padx=12, pady=10, font=("맑은 고딕", 10))
+                     padx=12, pady=10, font=(face, 10))
     output.grid(row=0, column=0, sticky="nsew")
     scrollbar = ttk.Scrollbar(log_frame, orient="vertical", command=output.yview)
     scrollbar.grid(row=0, column=1, sticky="ns")

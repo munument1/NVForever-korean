@@ -42,12 +42,15 @@ def replace_file(source, destination):
 
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if os.name != "nt" and path.exists() else None
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
         temporary = Path(handle.name)
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
     try:
+        if mode is not None:
+            temporary.chmod(mode)
         replace_file(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -55,6 +58,13 @@ def write_atomic(path, data):
 
 def plugins_in(folder):
     return sorted(p for p in Path(folder).iterdir() if p.suffix.lower() in {".esm", ".esp"})
+
+
+def plugin_path(folder, name):
+    matches = [p for p in Path(folder).iterdir() if p.is_file() and p.name.casefold() == name.casefold()]
+    if len(matches) > 1:
+        raise ValueError(f"대소문자만 다른 플러그인이 둘 이상 있습니다: {name}")
+    return matches[0] if matches else None
 
 
 def extract(korean_dir, english_dir, out_dir, log=print):
@@ -106,7 +116,8 @@ def apply(data_dir, tables_dir, log=print, extra_files=()):
     def jobs():
         for table in load_tables([tables_dir]):
             name = table["plugin"]
-            if not (Path(data_dir) / name).is_file():
+            target = plugin_path(data_dir, name)
+            if target is None:
                 log(f"건너뜀  {name}: 설치되어 있지 않습니다")
                 continue
 
@@ -120,7 +131,7 @@ def apply(data_dir, tables_dir, log=print, extra_files=()):
                     result, more = translate_by_text(result, name, [], None, extra)
                     log(f"{name}  보충 번역 {more['extra']}")
                 return result
-            yield name, run
+            yield target.name, run
     _patch(Path(data_dir), jobs(), log)
 
 
