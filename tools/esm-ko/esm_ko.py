@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 
 from esm_text import digest, english_key, extract_changes, translate, translate_by_text
 import sst
@@ -27,6 +28,18 @@ def write_json(path, value):
     write_atomic(path, json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8"))
 
 
+def replace_file(source, destination):
+    # Windows can briefly retain an executable's image after --version exits.
+    for attempt in range(8):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in {5, 32} or attempt == 7:
+                raise
+            time.sleep(0.25)
+
+
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
@@ -35,7 +48,7 @@ def write_atomic(path, data):
         handle.flush()
         os.fsync(handle.fileno())
     try:
-        os.replace(temporary, path)
+        replace_file(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

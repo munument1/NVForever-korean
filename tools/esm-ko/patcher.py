@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import threading
 import queue
@@ -22,6 +23,17 @@ from esm_text import digest
 NVF_BACKUP = "nvf-korean-backup"
 NVF_FILES = ["nvforever.exe", "nvforever-launcher.exe", "lang/ko.toml"]
 INI_SETTINGS = [("Text", "CodePage", "65001"), ("Settings", "language", "ko")]
+
+
+def check_engine_version(executable):
+    # Schemas and the other official programs must match the replacement engine.
+    try:
+        result = subprocess.run([str(executable), "--version"], capture_output=True, text=True,
+                                timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError("NVForever 버전을 확인하지 못했습니다. 공식 0.9.0을 먼저 설치하세요") from error
+    if result.returncode != 0 or result.stdout.strip() != "nvforever 0.9.0":
+        raise ValueError("이 패쳐는 NVForever 0.9.0용입니다. 공식 0.9.0 배포본을 먼저 설치하세요")
 
 
 def package_dir():
@@ -89,6 +101,7 @@ def install_nvforever(install, home, package, log=print):
     backup = install / NVF_BACKUP
     if (backup / esm_ko.STATE).exists():
         raise ValueError("NVForever 한국어가 이미 설치되어 있습니다. 먼저 복원하세요")
+    check_engine_version(install / "nvforever.exe")
     ini = home / "NVForever.ini"
     targets = [(install / name, (package / "nvforever" / name).read_bytes()) for name in NVF_FILES]
     targets.append((ini, ini_with_korean(ini.read_text(encoding="utf-8-sig") if ini.exists() else "")))
@@ -131,7 +144,7 @@ def restore_nvforever(install, log=print, entries=None):
         if entry["saved"] is None:
             target.unlink(missing_ok=True)
         else:
-            os.replace(backup / entry["saved"], target)
+            esm_ko.replace_file(backup / entry["saved"], target)
         log(f"복원  {target}")
     state.unlink(missing_ok=True)
     log("NVForever 복원 완료")

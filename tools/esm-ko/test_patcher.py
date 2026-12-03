@@ -1,14 +1,38 @@
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import esm_ko
 import patcher
 
 
+class EngineVersionTests(unittest.TestCase):
+    def test_a_transient_windows_file_lock_is_retried(self):
+        blocked = PermissionError("sharing violation")
+        blocked.winerror = 32
+        with patch.object(esm_ko.os, "replace", side_effect=[blocked, None]) as replace, patch.object(esm_ko.time, "sleep"):
+            esm_ko.replace_file(Path("source"), Path("destination"))
+        self.assertEqual(replace.call_count, 2)
+        self.assertEqual(replace.call_args_list[0], replace.call_args_list[1])
+
+    def test_official_090_is_accepted(self):
+        with patch.object(patcher.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="nvforever 0.9.0\n")):
+            patcher.check_engine_version(Path("nvforever.exe"))
+
+    def test_other_versions_are_rejected(self):
+        for version in ("0.8.1", "0.10.0"):
+            with patch.object(patcher.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=f"nvforever {version}\n")):
+                with self.assertRaises(ValueError):
+                    patcher.check_engine_version(Path("nvforever.exe"))
+
+
 class NVForeverTests(unittest.TestCase):
     def setUp(self):
+        version_check = patch.object(patcher, "check_engine_version")
+        version_check.start()
+        self.addCleanup(version_check.stop)
         self.root = Path(tempfile.mkdtemp())
         self.package = self.root / "package"
         for name, data in [("nvforever.exe", b"korean engine"), ("nvforever-launcher.exe", b"korean launcher"),

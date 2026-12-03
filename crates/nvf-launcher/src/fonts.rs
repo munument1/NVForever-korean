@@ -53,7 +53,15 @@ pub fn install(ctx: &egui::Context) {
         let path = fnv_install::Config::load(&home).ok()?.cjk_font_path?;
         Some(home.root.join(path))
     });
-    if let Some(data) = configured.and_then(|p| std::fs::read(p).ok()) {
+    let data = configured.and_then(|p| std::fs::read(p).ok()).or_else(|| {
+        if cfg!(windows) && fnv_util::words::language() == "ko" {
+            let windows = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+            std::fs::read(windows.join("Fonts/malgun.ttf")).ok()
+        } else {
+            None
+        }
+    });
+    if let Some(data) = data {
         fonts.font_data.insert("cjk".into(), Arc::new(FontData::from_owned(data)));
         for family in fonts.families.values_mut() {
             family.push("cjk".into());

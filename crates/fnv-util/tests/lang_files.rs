@@ -114,6 +114,14 @@ fn shipped_language_files_match_the_words_nvforever_writes() {
     for d in ["crates", "engine"] {
         sources(&repo().join(d), &mut src);
     }
+    // The launcher's first-start notes are read from this reference, not Rust literals.
+    let reference = std::fs::read_to_string(repo().join("docs/settings-reference.md")).unwrap().replace("\r\n", "\n");
+    for paragraph in reference.split("\n\n") {
+        if let Some(note) = paragraph.strip_prefix("- On the page:") {
+            let text = note.lines().take_while(|line| !line.starts_with("- ")).map(str::trim).collect::<Vec<_>>().join(" ").trim().to_string();
+            src.push_str(&format!("{text:?}\n"));
+        }
+    }
     assert!(src.len() > 100_000, "the sources were not found from {}", repo().display());
     let mut problems = Vec::new();
     for path in &files {
