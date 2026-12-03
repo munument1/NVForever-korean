@@ -23,6 +23,7 @@
 번역 표에 없던 화면 문장 70개는 이 패쳐의 보충 번역입니다.
 
 패쳐 만들기: `build_package.py`로 `package/`를 만든 뒤 `python -m PyInstaller patcher.spec`.
+빌드 환경에는 `pyinstaller`와 EXE 아이콘 변환용 `pillow`가 필요합니다. 설치기 실행에는 별도 Python 설치가 필요하지 않습니다.
 
 ## 명령줄 도구 (`esm_ko.py`)
 
