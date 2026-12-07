@@ -1,0 +1,116 @@
+name: ESM-only Korean patcher prerelease
+on:
+  push:
+    branches: [codex/esm-only-v0.1.0-beta.1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esm-only-beta-1
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'munument1/NVForever-korean' && github.ref == 'refs/heads/codex/esm-only-v0.1.0-beta.1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            exe: NVForeverKoreanPatcher.exe
+          - os: ubuntu-24.04
+            platform: linux
+            exe: NVForeverKoreanPatcher
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/esm-ko
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux UI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk
+      - name: Install packager and run regression tests
+        run: |
+          python -m pip install "pyinstaller==6.20.0" pillow
+          python -c 'import tkinter'
+          python -m unittest -v
+      - name: Recover existing published translations (not engine binaries)
+        run: |
+          curl --fail --location --retry 3 --output previous.exe https://github.com/munument1/NVForever-korean/releases/download/kr-v0.9.0-test-2026.12.03.3/NVForeverKoreanPatcher.exe
+          python reuse_release_payload.py extract previous.exe recovered
+          python build_package.py --tables recovered/tables --sst recovered/sst/*.sst --extra recovered/extra/ttw_extra_ko.json
+      - name: Build and verify package
+        env:
+          EXE: ${{ matrix.exe }}
+        run: |
+          python -m PyInstaller --noconfirm patcher.spec
+          python reuse_release_payload.py verify "dist/$EXE" package
+          python -c 'import subprocess,sys,json,pathlib; p=pathlib.Path("check.json").resolve(); subprocess.run([str(pathlib.Path("dist",sys.argv[1]).resolve()),"--check",str(p)],check=True,timeout=120); d=json.loads(p.read_text(encoding="utf-8")); assert all(d["tables"].values()) and d["dictionaries"] and d["extra_lines"] > 0 and "nvforever" not in d; print(d)' "$EXE"
+          mkdir release
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            cp "dist/$EXE" release/NVForeverKoreanPatcher.exe
+          else
+            chmod +x "dist/$EXE"
+            tar -C dist -czf release/NVForeverKoreanPatcher-linux-x86_64.tar.gz "$EXE"
+          fi
+          cp LICENSE release/PATCHER-LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esm-patcher-${{ matrix.platform }}
+          path: tools/esm-ko/release/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.repository == 'munument1/NVForever-korean' && github.ref == 'refs/heads/codex/esm-only-v0.1.0-beta.1'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: esm-patcher-*
+          merge-multiple: true
+          path: release
+      - name: Create prerelease (never update Latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd release
+          sha256sum NVForeverKoreanPatcher.exe NVForeverKoreanPatcher-linux-x86_64.tar.gz PATCHER-LICENSE.txt > SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          # NVForever ESM 한글 패쳐 v0.1.0-beta.1
+          게임 데이터 전용 프리릴리즈입니다. 기존 정식 배포본은 유지합니다.
+
+          - New Vegas 본편·DLC 및 TTW ESM 한글화, 백업·복원 유지
+          - NVForever 엔진, 런처, UI 파일, 폰트, INI 교체 기능 제거
+          - 이전 배포본의 번역 표·TTW/YUP 사전 및 보충 번역을 그대로 재사용
+          - 게임 원본 ESM·ESP·BSA 미포함
+
+          **호환성:** UTF-8/CP65001과 한글 렌더링을 지원하는 NVForever 빌드가 별도로 필요합니다. 공식 지원 관련 PR #6483, #6485, #6486은 실제 병합 및 배포 버전을 확인하세요. 기존 커스텀 엔진의 복원은 이전 패쳐에서 진행하거나 공식 엔진을 별도 폴더에 설치하세요.
+
+          Windows x64: EXE 실행. Linux x86_64: tar.gz 압축 해제 후 실행 (Ubuntu 24.04 빌드, glibc 2.39 이상, 설치된 한국어 글꼴 권장). 게임을 종료하고 New Vegas 또는 TTW 폴더를 선택하세요. TTW가 게임 Data 폴더에 있으면 TTW만 선택합니다. 백업은 esm-ko-backup에 보존됩니다.
+
+          자동 검증: Windows/Linux Python 단위 테스트, 패키지 내 번역 자료 바이트 비교, 이전 EXE의 SHA-256 확인, 새 실행 파일 --check. 실제 게임 파일 적용/복원, 공식 엔진 인게임 표시 및 Steam Deck 실기 테스트는 이번 빌드에서 수행하지 않았습니다.
+
+          번역 자료의 권리는 기존 번역자에게 있으며 이전 릴리즈의 자료를 재사용합니다. 패쳐 코드 MIT 라이선스. 소스는 이 태그의 tools/esm-ko에 있습니다.
+          EOF
+          if gh release view v0.1.0-beta.1 >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite.'
+            exit 1
+          fi
+          gh release create v0.1.0-beta.1 NVForeverKoreanPatcher.exe NVForeverKoreanPatcher-linux-x86_64.tar.gz PATCHER-LICENSE.txt SHA256SUMS.txt --target "$GITHUB_SHA" --title 'NVForever ESM 한글 패쳐 v0.1.0-beta.1' --prerelease --latest=false --notes-file notes.md

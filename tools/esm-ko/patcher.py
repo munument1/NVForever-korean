@@ -72,6 +72,13 @@ def ttw_folder(folder):
     return folder
 
 
+def same_data_folder(game, ttw):
+    try:
+        return nv_data(game) == ttw_folder(ttw)
+    except (OSError, ValueError):
+        return False  # Invalid selections are reported by the worker.
+
+
 def install_nv(game, package, log=print):
     esm_ko.apply(nv_data(game), package / "tables" / "FalloutNV", log, [package / "extra" / "ttw_extra_ko.json"])
 
@@ -209,8 +216,7 @@ def gui():
         if any(not all(paths) for _, paths in chosen):
             messagebox.showerror("경로", "선택한 항목의 폴더를 모두 지정하세요", parent=root)
             return
-        same = {0, 1} <= {i for i, _ in chosen} and \
-            Path(chosen[0][1][0], "Data").resolve() == Path(chosen[1][1][0]).resolve()
+        same = {0, 1} <= {i for i, _ in chosen} and same_data_folder(chosen[0][1][0], chosen[1][1][0])
         if same and kind == "apply":
             messagebox.showerror("경로", "TTW를 게임 Data 폴더에 설치했다면 2번(TTW)만 고르세요. "
                                  "TTW 번역이 New Vegas ESM도 함께 번역합니다.", parent=root)

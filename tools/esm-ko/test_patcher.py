@@ -90,6 +90,7 @@ class LinuxTests(unittest.TestCase):
         (data / "taleoftwowastelands.esm").write_bytes(b"synthetic")
         self.assertEqual(patcher.nv_data(self.root), data)
         self.assertEqual(patcher.ttw_folder(data), data)
+        self.assertTrue(patcher.same_data_folder(self.root, data))
         self.assertEqual(esm_ko.plugin_path(data, "FalloutNV.esm").name, "falloutnv.esm")
         (data / "FalloutNV.esm").write_bytes(b"another")
         with self.assertRaises(ValueError):
