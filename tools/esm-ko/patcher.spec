@@ -4,7 +4,10 @@ import os
 
 icon = Path(SPECPATH).parents[1] / "crates/nvf-launcher/assets/icon-64.png"
 package = os.environ.get("NVF_PATCHER_PACKAGE", str(Path(SPECPATH) / "package"))
-a = Analysis(["patcher.py"], datas=[(package, "package"), (str(icon), "ui")], excludes=["unittest"])
+# Only these data directories may enter the installer, even if an old
+# full-engine package is accidentally selected.
+payload = [(str(Path(package) / name), f"package/{name}") for name in ("tables", "sst", "extra")]
+a = Analysis(["patcher.py"], datas=payload + [(str(icon), "ui")], excludes=["unittest"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="NVForeverKoreanPatcher", console=False, upx=False,
           icon=str(icon) if os.name == "nt" else None)

@@ -1,12 +1,10 @@
-# 한국어로 플레이하기
+# NVForever 한국어 ESM 설정
 
-NVForever는 별도 설치기 없이 한국어 메뉴와 한국어 게임 텍스트를 표시합니다.
-릴리스 ZIP에 `lang/ko.toml`이 들어 있으므로 설정 세 줄만 추가하면 됩니다.
+이 브랜치의 ESM 전용 패쳐는 게임 데이터만 번역하며 엔진, 런처, UI, 폰트 및 INI는 수정하지 않습니다. 이전 커스텀 엔진 배포는 기존 릴리즈에 보존됩니다.
 
-## 1. 설정
+한글 표시는 UTF-8/CP65001 및 CJK/한글 렌더링을 지원하는 NVForever 빌드가 필요합니다. 공식 지원은 관련 PR [#6483](https://github.com/LootJunkieAzza/NVForever/pull/6483), [#6485](https://github.com/LootJunkieAzza/NVForever/pull/6485), [#6486](https://github.com/LootJunkieAzza/NVForever/pull/6486)의 병합 및 공식 빌드 검증 이후 확정합니다.
 
-NVForever 홈 폴더(기본: `문서\My Games\NVForever`)의 `NVForever.ini`에 추가합니다.
-런처 오른쪽 위의 `폴더 열기`로 열 수 있습니다.
+지원되는 빌드에서는 UTF-8 플러그인 인코딩을 선택하고, 지원되는 경우 한국어 UI 및 글꼴을 엔진 설정에서 따로 선택하세요. 기존 한국어 빌드의 설정 예시는 다음과 같습니다.
 
 ```ini
 [Text]
@@ -16,58 +14,6 @@ CodePage=65001
 language=ko
 ```
 
-- `CodePage=65001`: 플러그인(ESM/ESP)의 텍스트를 UTF-8로 읽습니다. 한국어 번역 ESM은 UTF-8로
-  저장되어 있습니다. 영문 원본 문자열이 섞여 있어도 그대로 표시됩니다.
-- `language=ko`: NVForever 자체 메뉴, Pip-Boy 라벨, 알림, 런처를 한국어로 표시합니다.
-  게임 안 설정 메뉴나 런처 설정에서 `한국어`를 골라도 같습니다.
+공식 엔진의 옵션과 글꼴 동작은 실제 배포 버전의 문서를 따릅니다. MO2를 사용한다면 NVForever를 MO2에서 실행하고, 번역된 ESM은 원래 파일 이름을 유지합니다.
 
-한글 글꼴은 Windows의 맑은 고딕을 자동으로 사용합니다. 다른 글꼴을 쓰려면 절대 경로로 지정합니다.
-
-```ini
-[Interface]
-CjkFontPath=C:\Fonts\Pretendard-Bold.ttf
-```
-
-## 2. 번역 ESM
-
-NVForever는 게임 파일을 바꾸지 않고, 원래 게임이 읽는 플러그인을 그대로 읽습니다.
-이미 원본 게임을 한국어로 플레이하고 있다면 추가 작업이 없습니다.
-
-- 번역 ESM을 게임 `Data` 폴더에 넣었다면: 그대로 읽습니다.
-- Mod Organizer 2를 쓴다면: MO2에서 NVForever를 실행하거나 `--mo2`를 사용합니다
-  ([mod-organizer-2.md](mod-organizer-2.md)).
-
-번역 ESM은 원본과 같은 파일 이름(`FalloutNV.esm`, `DeadMoney.esm` 등)을 유지해야 합니다.
-tNVSE용 DLL, 사전 파일, 글꼴 설정은 원본 게임 렌더러용이므로 NVForever에는 필요하지 않습니다.
-
-## 3. 문서 폴더에 쓸 수 없을 때
-
-Windows의 `제어된 폴더 액세스`가 문서 폴더를 막으면 설정과 세이브를 저장하지 못합니다.
-NVForever를 허용 목록에 추가하거나, `NVFOREVER_HOME` 환경 변수로 다른 홈 폴더를 지정합니다.
-
-```powershell
-[Environment]::SetEnvironmentVariable("NVFOREVER_HOME", "D:\NVForever-home", "User")
-```
-
-## 번역 추가·수정
-
-메뉴 번역은 `lang/ko.toml`에 있습니다. 형식은 [lang/README.md](../lang/README.md)를 참고하세요.
-
-
-## 0.9.0 메뉴 번역 보완
-
-협동 플레이 안내와 벤치마크의 실행 옵션·진행 상태·최근 결과 표를 한국어로 표시합니다.
-벤치마크 결과 파일은 원래 형식으로 보관하며 런처에서 표시할 때만 표의 제목과 열 이름을 번역합니다.
-설치 ID·결과 전송 동의·실행 인수는 바꾸지 않습니다.
-
-인게임 메뉴 점검에서 추가로 보완한 항목은 다음과 같습니다.
-
-- 저장·불러오기 화면의 플레이 시간, 저장 시점과 종류, 삭제·덮어쓰기 확인, 저장 상태
-- 사진 모드의 탭, 카메라·화면 효과·구도·조명 옵션, 키보드·컨트롤러 안내와 저장 알림
-- 조작 설정의 입력 간격·키 지정 설명과 컨트롤러 조준·은신 옵션
-- 핍보이 크기, 대화 테마·배치, 터미널·해킹, 손전등과 터치 메뉴 설정의 누락 문구
-
-메인·일시정지·로비 메뉴와 아이템·거래·제작·수리·터미널·핍보이의 문자열 경로도
-소스에서 점검했습니다. 플러그인·모드에서 제공하는 이름과 본문은 해당 데이터의 번역을 따릅니다.
-모든 퀘스트·모드·입력 장치 조합을 실제 플레이로 확인한 것은 아닙니다.
-뉴스·업데이트 로그 본문과 Tweaks 상세 설명은 기존 번역 범위를 유지합니다.
+[패쳐 사용법과 빌드](../tools/esm-ko/README.md) · [Linux](korean-linux.md)

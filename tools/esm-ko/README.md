@@ -1,31 +1,35 @@
-# NVForever 한국어 패쳐 / Fallout 3 · New Vegas ESM 한글 패쳐
+# NVForever 한국어 ESM 패쳐 / New Vegas · TTW
 
-## 패쳐 (`NVForeverKoreanPatcher.exe`)
+## 패쳐 v0.1.0-beta.1 (프리릴리즈 준비)
 
-3번은 공식 NVForever 0.9.0 배포본을 먼저 설치해야 합니다. 게임과 런처를 끄고 실행한 뒤, 필요한 항목만 골라 `적용`을 누릅니다. 각 항목은 따로 `복원`할 수 있습니다.
+이 버전은 게임 데이터 번역 전용입니다. NVForever 실행 파일, 런처, UI 번역, 폰트 및 INI 설정을 설치하거나 수정하지 않습니다.
 
 | 항목 | 고르는 폴더 | 하는 일 |
 |---|---|---|
-| 1. New Vegas ESM 번역 | New Vegas 게임 폴더 | Steam 영문 원본 `FalloutNV.esm`과 DLC에 번역 적용 |
-| 2. TTW 번역 | TTW 설치 결과 폴더 (`TaleOfTwoWastelands.esm`이 있는 곳) | TTW가 만든 Fallout 3·New Vegas ESM 전부에 번역 적용 |
-| 3. NVForever 런처·UI 한국어 | NVForever 폴더, 설정 폴더 | 한국어 지원 실행 파일·`lang/ko.toml` 설치, `NVForever.ini`에 `CodePage=65001`, `language=ko` |
+| 1. New Vegas ESM 번역 | New Vegas 게임 폴더 | Steam 영문 원본 FalloutNV.esm과 DLC에 번역 적용 |
+| 2. TTW 번역 | TTW 설치 결과 폴더 (TaleOfTwoWastelands.esm이 있는 곳) | TTW가 만든 Fallout 3·New Vegas ESM에 번역 적용 |
 
-- 바꾸는 파일은 먼저 같은 폴더 안 `esm-ko-backup`(3번은 `nvf-korean-backup`)에 복사합니다.
-- TTW를 게임 `Data` 폴더에 설치했다면 2번만 고르세요. 2번이 New Vegas ESM도 함께 번역합니다.
-- TTW 설치기를 다시 돌리기 전에는 2번을 복원하세요. 설치기는 영문 원본 ESM을 확인합니다.
-- 기존 0.9.0 한국어 패치는 3번을 다시 적용하면 자동으로 업데이트합니다. 먼저 수동 복원할 필요가 없습니다.
-- 게임이 추가한 키 설정과 사용자가 바꾼 그래픽·음량 등은 업데이트와 복원 시 보존합니다. 수정된 설정 파일을 복원할 때는 패치가 지정한 두 값만 원래 값으로 되돌립니다. 사용자가 별도로 고른 값은 유지합니다.
-- 3번 실행 파일은 한국어 지원이 들어간 이 저장소의 0.9.0 빌드입니다. 다른 버전에는 적용하지 않습니다.
-- 공식 업데이트·폴더 복사·수동 수정으로 이전 설치 기록과 달라졌다면 이전 백업을 `nvf-korean-backup-previous-*`에 보존하고 현재 0.9.0 파일을 새로 백업하여 적용합니다. 이 경우 복원은 이번 적용 직전 상태로 돌아갑니다.
-- 수동 복원 시 바뀐 실행 파일이나 손상된 백업을 발견하면 덮어쓰지 않고 중단합니다. 설정 파일이 달라졌다는 이유로 복원을 막지는 않습니다.
+게임을 종료한 뒤 필요한 항목만 선택합니다. 각 항목의 적용과 복원은 독립적입니다.
+- 원본은 같은 폴더 안 esm-ko-backup에 보관합니다.
+- TTW를 게임 Data 폴더에 설치했다면 2번만 선택하세요.
+- TTW 설치기를 다시 돌리기 전에는 복원하세요.
+- 이미 번역된 ESM을 사용한다면 재적용할 필요는 없습니다.
+- 기존 커스텀 엔진 사용자는 이전 배포본의 복원 기능 또는 새 공식 엔진 설치 폴더를 사용하세요. 이 패쳐는 nvf-korean-backup을 수정하지 않습니다.
 
-번역 자료: 한국어 ESM 번역과 xTranslator 사전(TTW·YUP)은 한국어 번역자들의 작업이며 수정·재배포가 허용된 자료입니다.
-번역 표에 없던 화면 문장 70개는 이 패쳐의 보충 번역입니다.
+**호환성:** UTF-8/CP65001 및 한글 렌더링을 지원하는 NVForever 빌드가 필요합니다. 공식 지원 관련 PR이 병합되기 전에는 공식 배포본에서 한글 표시가 보장되지 않습니다. 한국어 UI 설정과 글꼴은 엔진의 기능을 따릅니다. ESM 적용 성공과 엔진의 게임 내 표시 검증은 별개입니다.
 
-패쳐 만들기: `build_package.py`로 `package/`를 만든 뒤 `python -m PyInstaller patcher.spec`.
-빌드 환경에는 `pyinstaller`와 EXE 아이콘 변환용 `pillow`가 필요합니다. 설치기 실행에는 별도 Python 설치가 필요하지 않습니다.
+번역 자료: 기존 번역 표, TTW·YUP xTranslator 사전 및 보충 번역을 재사용합니다. 원본 ESM·ESP·BSA는 포함하지 않습니다.
 
-Linux 네이티브 설치·경로·폰트·빌드 방법은 [Linux 안내](../../docs/korean-linux.md)를 참고하세요.
+패쳐 빌드: 번역 표와 사전은 저장소 밖의 기존 배포용 자료를 사용하세요.
+```powershell
+python build_package.py --tables <tables> --sst <ttw.sst> <yupttw.sst> --extra <supplement.json>
+python -m unittest -v
+python -m PyInstaller patcher.spec
+```
+PyInstaller와 아이콘 변환용 Pillow가 필요합니다. Linux는 [Linux 안내](../../docs/korean-linux.md)를 참고하세요.
+
+### 검증 상태
+아래 기존 번역 통계는 이전 버전의 자료입니다. 이 프리릴리즈 소스의 테스트, Windows/Linux 실행 파일 빌드 및 공식 엔진 인게임 검증은 별도로 완료해야 합니다.
 
 ## 명령줄 도구 (`esm_ko.py`)
 

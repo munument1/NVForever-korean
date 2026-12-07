@@ -1,65 +1,25 @@
-"""NVForever Korean patcher: three independent options, each with its own restore.
-
-  1. New Vegas ESM      the game's Data masters (translation tables + supplement)
-  2. TTW                the TTW installer's output (tables + TTW dictionaries + supplement)
-  3. NVForever          the Korean build, lang/ko.toml and NVForever.ini's text settings
-
-The data sits in `package/` beside this file, or inside the bundled executable.
+"""NVForever Korean ESM patcher (0.1.0-beta.1).
+Two independent options: New Vegas masters and TTW masters.
+No engine, launcher, interface files, or NVForever settings are installed.
+Translation data is in package/ beside this file or in the executable.
 """
-import configparser
-import io
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import threading
 import queue
-import uuid
 import re
 
 import esm_ko
-from esm_text import digest
 
-NVF_BACKUP = "nvf-korean-backup"
-PROGRAMS = [name + (".exe" if os.name == "nt" else "") for name in ("nvforever", "nvforever-launcher")]
-NVF_FILES = PROGRAMS + ["lang/ko.toml"]
-if os.name != "nt":
-    NVF_FILES += ["fonts/cjk-fallback.otf", "fonts/OFL.txt", "fonts/cjk-universal.otf", "fonts/Noto-OFL.txt"]
-INI_SETTINGS = [("Text", "CodePage", "65001"), ("Settings", "language", "ko")]
-
-
-def check_engine_version(executable):
-    # Schemas and the other official programs must match the replacement engine.
-    try:
-        result = subprocess.run([str(executable), "--version"], capture_output=True, text=True,
-                                timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ValueError("NVForever 버전을 확인하지 못했습니다. 공식 0.9.0을 먼저 설치하세요") from error
-    if result.returncode != 0 or result.stdout.strip() != "nvforever 0.9.0":
-        raise ValueError("이 패쳐는 NVForever 0.9.0용입니다. 공식 0.9.0 배포본을 먼저 설치하세요")
+VERSION = "0.1.0-beta.1"
 
 
 def package_dir():
     if getattr(sys, "frozen", False):
         return Path(sys._MEIPASS) / "package"
     return Path(__file__).resolve().parent / "package"
-
-
-def documents_dir():
-    """The Documents known folder (a redirected Documents is followed), as NVForever finds it."""
-    if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-        guid = (ctypes.c_byte * 16)(*bytes.fromhex("D0 9A D3 FD 8F 23 AF 46 AD B4 6C 85 48 03 69 C7".replace(" ", "")))
-        path = ctypes.c_wchar_p()
-        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(path)) == 0:
-            try:
-                return Path(path.value)
-            finally:
-                ctypes.windll.ole32.CoTaskMemFree(path)
-    return Path.home() / "Documents"
 
 
 def new_vegas_folder():
@@ -90,160 +50,6 @@ def new_vegas_folder():
         except (OSError, ValueError):
             continue
     return ""
-
-
-def nvforever_home():
-    home = os.environ.get("NVFOREVER_HOME", "").strip()
-    if home:
-        return Path(home)
-    if os.name == "nt":
-        return documents_dir() / "My Games" / "NVForever"
-    data = Path(os.environ.get("XDG_DATA_HOME", ""))
-    return (data if data.is_absolute() else Path.home() / ".local/share") / "nvforever"
-
-
-def ini_with_korean(text):
-    config = configparser.ConfigParser(interpolation=None, strict=False)
-    config.optionxform = str
-    config.read_string(text)
-    for section, key, value in INI_SETTINGS:
-        if not config.has_section(section):
-            config.add_section(section)
-        for old in [k for k in config[section] if k.lower() == key.lower()]:
-            config.remove_option(section, old)
-        config.set(section, key, value)
-    out = io.StringIO()
-    config.write(out)
-    return out.getvalue().encode("utf-8")
-
-
-def restored_ini(current, original, log):
-    """Undo only our two settings when the game or player has since edited the INI."""
-    config = configparser.ConfigParser(interpolation=None, strict=False)
-    source = configparser.ConfigParser(interpolation=None, strict=False)
-    config.optionxform = source.optionxform = str
-    try:
-        config.read_string((current or b"").decode("utf-8-sig"))
-        source.read_string((original or b"").decode("utf-8-sig"))
-    except (UnicodeError, configparser.Error):
-        log("설정 파일을 해석할 수 없어 그대로 보존합니다. 실행 파일 복원은 계속합니다.")
-        return current
-    changed = False
-    for section, key, installed in INI_SETTINGS:
-        at = next((s for s in config.sections() if s.lower() == section.lower()), None)
-        old_section = next((s for s in source.sections() if s.lower() == section.lower()), None)
-        old_key = next((k for k in source[old_section] if k.lower() == key.lower()), None) if old_section else None
-        for found in [k for k in config[at] if k.lower() == key.lower()] if at else []:
-            if config[at][found] != installed:
-                continue  # The player chose a different value: keep that too.
-            config.remove_option(at, found)
-            if old_key:
-                config.set(at, old_key, source[old_section][old_key])
-            changed = True
-        if at and not config[at] and not old_section:
-            config.remove_section(at)
-    if not changed:
-        return current
-    if not config.sections() and not config.defaults():
-        return None
-    out = io.StringIO()
-    config.write(out)
-    return out.getvalue().encode("utf-8")
-
-
-# ---- option 3: NVForever ---------------------------------------------------------------
-
-def install_nvforever(install, home, package, log=print):
-    """Copy the Korean build and ko.toml into `install`, set NVForever.ini in `home`.
-    Every file it replaces is copied to install/nvf-korean-backup first."""
-    install, home = Path(install).expanduser().resolve(), Path(home).expanduser().resolve()
-    if not (install / PROGRAMS[0]).is_file():
-        raise ValueError(f"{PROGRAMS[0]}가 있는 NVForever 폴더를 선택하세요")
-    check_engine_version(install / PROGRAMS[0])
-    payload = [(install / name, (package / "nvforever" / name).read_bytes()) for name in NVF_FILES]
-    backup = install / NVF_BACKUP
-    ini = home / "NVForever.ini"
-    if (backup / esm_ko.STATE).exists():
-        log("기존 한국어 패치를 업데이트합니다. 사용자 설정은 보존합니다.")
-        try:
-            previous = esm_ko.read_json(backup / esm_ko.STATE)["entries"]
-            allowed = {p.resolve() for p, _ in payload} | {ini.resolve()}
-            if any(Path(e["path"]).resolve() not in allowed for e in previous):
-                raise ValueError("another installation's backup")
-            restore_nvforever(install, lambda _: None, validate_only=True)
-        except (OSError, ValueError, KeyError, TypeError):
-            # An official update or copied folder may leave an older patch's journal.
-            # Keep it intact, then back up the selected 0.9.0 installation as it is now.
-            archived = install / f"{NVF_BACKUP}-previous-{uuid.uuid4().hex[:12]}"
-            if backup.resolve().parent != install.resolve() or archived.resolve().parent != install.resolve():
-                raise ValueError("백업 경로가 설치 폴더 밖에 있습니다")
-            backup.rename(archived)
-            log(f"이전 백업은 {archived}에 보존합니다. 현재 파일을 새로 백업하여 업데이트합니다.")
-        else:
-            restore_nvforever(install, log)
-    targets = payload
-    targets.append((ini, ini_with_korean(ini.read_text(encoding="utf-8-sig") if ini.exists() else "")))
-    entries = []
-    try:
-        for n, (target, data) in enumerate(targets):
-            old = target.read_bytes() if target.exists() else None
-            if old == data:
-                continue
-            if old is not None:
-                backup.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(target, backup / str(n))
-            entries.append({"path": str(target), "saved": str(n) if old is not None else None,
-                            "original": digest(old) if old is not None else None, "patched": digest(data)})
-            esm_ko.write_json(backup / esm_ko.STATE, {"format": 1, "entries": entries})
-            esm_ko.write_atomic(target, data)
-            if os.name != "nt" and target in {install / name for name in PROGRAMS}:
-                target.chmod(target.stat().st_mode | 0o100)
-            log(f"설치  {target}")
-    except BaseException:
-        if entries:
-            log("오류가 나서 되돌립니다")
-            restore_nvforever(install, log, entries)
-        raise
-    log("NVForever 한국어 설치 완료. 런처를 열면 한국어로 나옵니다.")
-
-
-def restore_nvforever(install, log=print, entries=None, validate_only=False):
-    install = Path(install).expanduser().resolve()
-    backup = install / NVF_BACKUP
-    state = backup / esm_ko.STATE
-    if entries is None:
-        if not state.exists():
-            raise ValueError(f"NVForever 설치 기록이 없습니다 ({state})")
-        entries = esm_ko.read_json(state)["entries"]
-    plans = []
-    allowed_programs = {(Path(install) / name).resolve() for name in NVF_FILES}
-    for entry in entries:
-        target = Path(entry["path"])
-        is_ini = target.name.lower() == "nvforever.ini"
-        if not is_ini and target.resolve() not in allowed_programs:
-            raise ValueError("다른 설치 폴더의 복원 기록입니다. 선택한 폴더에 한국어 패치를 다시 적용하세요")
-        data = target.read_bytes() if target.exists() else None
-        current = digest(data) if data is not None else None
-        if current == entry["original"]:
-            continue  # A previous restore may already have finished this file.
-        if not is_ini and current != entry["patched"]:
-            raise ValueError(f"설치 후 바뀐 파일입니다: {target}")
-        original = (backup / entry["saved"]).read_bytes() if entry["saved"] is not None else None
-        if (digest(original) if original is not None else None) != entry["original"]:
-            raise ValueError(f"복원 백업이 손상되었습니다: {target}")
-        if is_ini and current != entry["patched"]:
-            original = restored_ini(data, original, log)
-        plans.append((target, original))
-    if validate_only:
-        return
-    for target, data in reversed(plans):
-        if data is None:
-            target.unlink(missing_ok=True)
-        else:
-            esm_ko.write_atomic(target, data)
-        log(f"복원  {target}")
-    state.unlink(missing_ok=True)
-    log("NVForever 복원 완료")
 
 
 # ---- options 1 and 2 -------------------------------------------------------------------
@@ -277,33 +83,14 @@ def install_ttw(folder, package, log=print):
 
 # ---- window ----------------------------------------------------------------------------
 
-def register_private_font(package):
-    """Make the bundled Linux font available to this process without installing it system-wide."""
-    if os.name == "nt":
-        return
-    import ctypes
-    import ctypes.util
-    try:
-        library = ctypes.CDLL(ctypes.util.find_library("fontconfig") or "libfontconfig.so.1")
-        library.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-        library.FcConfigAppFontAddFile.restype = ctypes.c_int
-        for name in ("cjk-fallback.otf", "cjk-universal.otf"):
-            font = package / "nvforever/fonts" / name
-            if font.is_file():
-                library.FcConfigAppFontAddFile(None, os.fsencode(font))
-    except OSError:
-        pass  # Tk can still use an installed Korean font.
-
-
 def gui():
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     from tkinter import font as tkfont
 
     package = package_dir()
-    register_private_font(package)
     root = tk.Tk()
-    root.title("NVForever 한국어 설치기")
+    root.title("NVForever ESM 한글 패쳐")
     height = min(740, max(680, root.winfo_screenheight() - 100))
     root.geometry(f"960x{height}")
     root.minsize(880, 680)
@@ -355,9 +142,9 @@ def gui():
     root.iconphoto(True, icon)
     mark = icon.subsample(2, 2)
     ttk.Label(header, image=mark).pack(side="left", padx=(0, 10))
-    ttk.Label(header, text="NVForever 한국어 설치기", font=(face, 21, "bold")).pack(side="left")
-    ttk.Label(header, text="NVForever 0.9.0", foreground=accent).pack(side="right")
-    ttk.Label(frame, text="필요한 항목을 선택하세요. 변경 전 백업하며, 선택한 항목만 적용하거나 복원합니다.",
+    ttk.Label(header, text="NVForever ESM 한글 패쳐", font=(face, 21, "bold")).pack(side="left")
+    ttk.Label(header, text=f"v{VERSION}", foreground=accent).pack(side="right")
+    ttk.Label(frame, text="New Vegas 또는 TTW의 ESM만 번역합니다. 엔진·런처·설정은 변경하지 않습니다.",
               style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(8, 14))
 
     options, inputs = [], []
@@ -403,8 +190,6 @@ def gui():
            [("게임 폴더", new_vegas_folder())])
     option("2. TTW 번역", "영문 원본으로 설치한 TTW 결과물에 적용합니다. TTW 설치기를 다시 실행할 때는 먼저 복원하세요.",
            [("TTW 폴더", "")])
-    option("3. NVForever 런처·UI 한국어", "한국어 지원 실행 파일과 UI를 설치합니다. 기존 0.9.0 한국어 패치 업데이트도 이 항목만 선택하세요.",
-           [("NVForever 폴더", ""), ("설정 폴더", str(nvforever_home()))])
     sections.bind("<Configure>", lambda e: [label.configure(wraplength=max(420, e.width - 32)) for label in notes])
 
     actions = ttk.Frame(frame)
@@ -444,12 +229,10 @@ def gui():
                 try:
                     if kind == "apply":
                         [lambda: install_nv(paths[0], package, messages.put),
-                         lambda: install_ttw(paths[0], package, messages.put),
-                         lambda: install_nvforever(paths[0], paths[1], package, messages.put)][i]()
+                         lambda: install_ttw(paths[0], package, messages.put)][i]()
                     else:
                         [lambda: esm_ko.restore(nv_data(paths[0]), log=messages.put),
-                         lambda: esm_ko.restore(ttw_folder(paths[0]), log=messages.put),
-                         lambda: restore_nvforever(paths[0], messages.put)][i]()
+                         lambda: esm_ko.restore(ttw_folder(paths[0]), log=messages.put)][i]()
                 except Exception as error:
                     errors += 1
                     messages.put(f"오류  {error}")
@@ -479,7 +262,7 @@ def gui():
     scrollbar.grid(row=0, column=1, sticky="ns")
     output.configure(yscrollcommand=scrollbar.set)
     output.tag_configure("error", foreground="#ffb4a9")
-    output.insert("end", "게임과 NVForever 런처를 종료한 뒤 적용하세요. 진행 상황과 결과가 여기에 표시됩니다.\n")
+    output.insert("end", "게임을 종료한 뒤 적용하세요. 한글 표시는 UTF-8 및 한글 렌더링을 지원하는 NVForever 빌드가 필요합니다.\n")
     output.configure(state="disabled")
     progress = ttk.Progressbar(frame, mode="determinate")
     progress.grid(row=6, column=0, sticky="ew", pady=(8, 0))
@@ -519,12 +302,11 @@ def gui():
 
 
 def check(package):
-    """What the bundled data holds (--check): the tables, dictionaries, supplement and build."""
+    """Report only the bundled translation data (--check)."""
     tables = {g: len(list((package / "tables" / g).glob("*.json"))) for g in ("FalloutNV", "Fallout3")}
     dictionaries = [p.name for p in sorted((package / "sst").glob("*.sst"))]
     extra = len(esm_ko.read_json(package / "extra" / "ttw_extra_ko.json")["lines"])
-    build = [n for n in NVF_FILES if (package / "nvforever" / n).is_file()]
-    return {"tables": tables, "dictionaries": dictionaries, "extra_lines": extra, "nvforever": build}
+    return {"tables": tables, "dictionaries": dictionaries, "extra_lines": extra}
 
 
 if __name__ == "__main__":
