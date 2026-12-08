@@ -10,18 +10,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pr: "6483"
-            head: 10d2402454702db5cafe3c0c980595338dbd26c1
-            base: 4d063aa5e850ba38cf63c836dd10ccb843a044a3
-            ref: codex/utf8-decoding-v0.9.2
-          - pr: "6485"
-            head: baf2dcbe7fdcdd4367d7c73fef1700e8985dfd0e
-            base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
-            ref: codex/cjk-utf8-hangul
-          - pr: "6486"
-            head: efbe3a31ab0063f87bc39c568de2ae45f8901d36
-            base: 938372a11d7ec6d73af8077105baf0f69bed7b3a
-            ref: codex/korean-ui-translation
           - pr: "6512"
             head: 27dea62ba1494c3c71b59dc8cf0761fccae1ec8b
             base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
@@ -29,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      MAIN: dc8621ad9ee7124fe3d1d23a6f789e8062c81839
+      MAIN: 4150041071214c5ee833cc0358aec0393aa15860
       BASE: ${{ matrix.base }}
       HEAD: ${{ matrix.head }}
       PR: ${{ matrix.pr }}
@@ -87,6 +75,47 @@ jobs:
                           s=s.replace(remove[0],add[0],1); continue
                   raise RuntimeError("Unresolved overlapping hunk: "+path)
               return s
+          def resolve_photo(path):
+              s=blob(main,path).decode("utf-8")
+              replacements=[["use fnv_util::words::{self, tr, trf};","use fnv_util::words::{self, tr, tr_str, trf};"],["photo.notice = Some((\"Photo saved\".to_string(), NOTICE_SECONDS));","photo.notice = Some((tr(\"Photo saved\").to_string(), NOTICE_SECONDS));"],["photo.notice = Some((\"Photo not saved\".to_string(), NOTICE_SECONDS));","photo.notice = Some((tr(\"Photo not saved\").to_string(), NOTICE_SECONDS));"],["ListRow { label: r.label(), text: f.lights.text(r), track, usable: !none || matches!(r, Row::Light | Row::Add), arrows: track.is_none() }","ListRow { label: tr(r.label()), text: tr_str(&f.lights.text(r)).to_owned(), track, usable: !none || matches!(r, Row::Light | Row::Add), arrows: track.is_none() }"],["let widths: Vec<f32> = Tab::ALL.iter().map(|t| c.text_width(FontKind::Menu, t.label())).collect();","let tab_text = |t: Tab| if t == Tab::Path { t.label() } else { tr(t.label()) };\n    let widths: Vec<f32> = Tab::ALL.iter().map(|&t| c.text_width(FontKind::Menu, tab_text(t))).collect();"],["c.text_in(p, FontKind::Title, \"PHOTO MODE\", PAD, y - 4.0, false, bright);","c.text_in(p, FontKind::Title, tr(\"PHOTO MODE\"), PAD, y - 4.0, false, bright);"],["match (f.coop, f.locked) { (false, false) => \"Paused\", (true, false) => \"Co-op: the world goes on\", (false, true) => \"Paused - camera locked\", (true, true) => \"Co-op - camera locked\" }","match (f.coop, f.locked) { (false, false) => tr(\"Paused\"), (true, false) => tr(\"Co-op: the world goes on\"), (false, true) => tr(\"Paused - camera locked\"), (true, true) => tr(\"Co-op - camera locked\") }"],["c.text_in(p, FontKind::Menu, t.label(), x, y - 6.0, false, if on { bright } else { dim });","c.text_in(p, FontKind::Menu, tab_text(t), x, y - 6.0, false, if on { bright } else { dim });"],["c.text_in(p, FontKind::Menu, s.label(), x, y, false, col);","c.text_in(p, FontKind::Menu, tr(s.label()), x, y, false, col);"],["&format!(\"< {} >\", f.settings.text(s)), panel_w - PAD","&format!(\"< {} >\", tr_str(&f.settings.text(s))), panel_w - PAD"],["&f.settings.text(s), panel_w - PAD","tr_str(&f.settings.text(s)), panel_w - PAD"],["for line in help {\n                c.text_in(p, FontKind::Body, line, PAD, y, false, dim);","for (i, line) in help.iter().copied().enumerate() {\n                // The last Path hint is already translated by path_help_lines.\n                let line = if tab == Tab::Path && i + 1 == help.len() { line } else { tr(line) };\n                c.text_in(p, FontKind::Body, line, PAD, y, false, dim);"]]
+              for before,after in replacements:
+                  if s.count(before)!=1:
+                      raise RuntimeError("Photo context not unique: "+before)
+                  s=s.replace(before,after,1)
+              # Keep main's existing Path tab, replay, dynamic panel width and redraw key.
+              for anchor in ("words::generation()", "f.path_row", 'path.join("|")', "let panel_w = PANEL_W.max", "photo_path_tab::row_window"):
+                  if anchor not in s: raise RuntimeError("Upstream feature lost: "+anchor)
+              original=s
+              for before,after in reversed(replacements):
+                  if original.count(after)!=1: raise RuntimeError("Non-reversible photo edit: "+after)
+                  original=original.replace(after,before,1)
+              if original.encode()!=blob(main,path): raise RuntimeError("Upstream photo source was not preserved")
+              print("Photo mode: preserved upstream Path/replay/layout; applied",len(replacements),"localization edits")
+              return s.encode()
+          def resolve_language(path):
+              upstream=blob(main,path)
+              original=blob(base,path)
+              contributed=blob(head,path)
+              if not contributed.startswith(original):
+                  raise RuntimeError("Expected append-only contribution: "+path)
+              suffix=contributed[len(original):]
+              old=tomllib.loads(original.decode())["words"]
+              proposed=tomllib.loads(contributed.decode())["words"]
+              current=tomllib.loads(upstream.decode())["words"]
+              if any(proposed.get(k)!=v for k,v in old.items()):
+                  raise RuntimeError("Original translations modified: "+path)
+              added={k:v for k,v in proposed.items() if k not in old}
+              if len(added)!=53 or set(added)&set(current):
+                  raise RuntimeError("Unexpected translation additions/duplicate keys: "+path)
+              merged=upstream+(b"\n" if not upstream.endswith(b"\n") else b"")+suffix
+              actual=tomllib.loads(merged.decode())["words"]
+              if actual!={**current,**added}:
+                  raise RuntimeError("Existing language values not preserved: "+path)
+              for k,v in added.items():
+                  if sorted(re.findall(r"\{[^{}]+\}",k))!=sorted(re.findall(r"\{[^{}]+\}",v)):
+                      raise RuntimeError("Placeholder mismatch: "+path+" "+k)
+              print(path,":",len(current),"upstream entries preserved;",len(added),"original PR entries added")
+              return merged
           scope=set(git("diff","--name-only","-z",base,head).stdout.decode().strip("\0").split("\0"))
           patchfile=pathlib.Path(os.environ["RUNNER_TEMP"])/"branch.patch"
           patchfile.write_bytes(git("diff","--binary","--full-index","--no-renames",base,head).stdout)
@@ -100,7 +129,12 @@ jobs:
                   hs=patch(path)
                   if not hs or apply(blob(base,path),hs,path,False)!=blob(head,path):
                       raise RuntimeError("Original branch patch cannot be reconstructed exactly: "+path)
-                  merged=apply(blob(main,path),hs,path,True)
+                  if path == "engine/nvf-play/src/photo_mode.rs":
+                      merged=resolve_photo(path)
+                  elif re.fullmatch(r"lang/(de|es|fr|it|ru|zh)\.toml",path):
+                      merged=resolve_language(path)
+                  else:
+                      merged=apply(blob(main,path),hs,path,True)
                   pathlib.Path(path).write_bytes(merged)
                   git("add","--",path)
                   print("Resolved by exact patch context:",path)
@@ -122,6 +156,7 @@ jobs:
               if set(new)-set(old)!=expected: raise RuntimeError("Unexpected smoke additions")
               print("Smoke scenarios preserved:",len(old),"added:",sorted(expected))
           subprocess.run([sys.executable,"tools/smoke","verify"],check=True)
+          print("PR 6512: scope, TOML, placeholder and smoke verification passed")
           # The signed-off old head gives the contributor identity; never substitute a bot identity.
           name=git("show","-s","--format=%an",head).stdout.decode().strip()
           email=git("show","-s","--format=%ae",head).stdout.decode().strip()
@@ -152,18 +187,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pr: "6483"
-            head: 10d2402454702db5cafe3c0c980595338dbd26c1
-            base: 4d063aa5e850ba38cf63c836dd10ccb843a044a3
-            ref: codex/utf8-decoding-v0.9.2
-          - pr: "6485"
-            head: baf2dcbe7fdcdd4367d7c73fef1700e8985dfd0e
-            base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
-            ref: codex/cjk-utf8-hangul
-          - pr: "6486"
-            head: efbe3a31ab0063f87bc39c568de2ae45f8901d36
-            base: 938372a11d7ec6d73af8077105baf0f69bed7b3a
-            ref: codex/korean-ui-translation
           - pr: "6512"
             head: 27dea62ba1494c3c71b59dc8cf0761fccae1ec8b
             base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
@@ -173,7 +196,7 @@ jobs:
     permissions:
       contents: write
     env:
-      MAIN: dc8621ad9ee7124fe3d1d23a6f789e8062c81839
+      MAIN: 4150041071214c5ee833cc0358aec0393aa15860
       HEAD: ${{ matrix.head }}
       PR: ${{ matrix.pr }}
       SOURCE_REF: ${{ matrix.ref }}
