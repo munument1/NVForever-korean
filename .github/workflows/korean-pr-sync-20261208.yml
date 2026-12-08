@@ -1,0 +1,207 @@
+name: Korean PR merge verification (temporary)
+on:
+  push:
+    branches: [codex/sync-korean-prs-20261208-run]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: "6483"
+            head: 10d2402454702db5cafe3c0c980595338dbd26c1
+            base: 4d063aa5e850ba38cf63c836dd10ccb843a044a3
+            ref: codex/utf8-decoding-v0.9.2
+          - pr: "6485"
+            head: baf2dcbe7fdcdd4367d7c73fef1700e8985dfd0e
+            base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
+            ref: codex/cjk-utf8-hangul
+          - pr: "6486"
+            head: efbe3a31ab0063f87bc39c568de2ae45f8901d36
+            base: 938372a11d7ec6d73af8077105baf0f69bed7b3a
+            ref: codex/korean-ui-translation
+          - pr: "6512"
+            head: 27dea62ba1494c3c71b59dc8cf0761fccae1ec8b
+            base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
+            ref: codex/common-menu-localization
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MAIN: dc8621ad9ee7124fe3d1d23a6f789e8062c81839
+      BASE: ${{ matrix.base }}
+      HEAD: ${{ matrix.head }}
+      PR: ${{ matrix.pr }}
+      SOURCE_REF: ${{ matrix.ref }}
+    steps:
+      - name: Fetch immutable public inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir repo
+          cd repo
+          git init
+          git remote add upstream https://github.com/LootJunkieAzza/NVForever.git
+          git remote add origin https://github.com/munument1/NVForever-korean.git
+          git fetch --no-tags --depth=1 upstream "$MAIN" "$BASE"
+          git fetch --no-tags --depth=1 origin "refs/heads/$SOURCE_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
+      - name: Prepare merge and verify smoke scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd repo
+          python - <<'PY'
+          import os, pathlib, re, subprocess, sys, tomllib
+          def git(*args, check=True):
+              p=subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+              if check and p.returncode: raise RuntimeError("git "+str(args)+": "+p.stderr.decode(errors="replace"))
+              return p
+          main,base,head=os.environ["MAIN"],os.environ["BASE"],os.environ["HEAD"]
+          def blob(ref,path): return git("show",ref+":"+path).stdout
+          def patch(path):
+              data=git("diff","--no-color","--no-ext-diff","--no-renames","--unified=3",base,head,"--",path).stdout
+              hunks=[]
+              for line in data.splitlines(keepends=True):
+                  if line.startswith(b"@@ "): hunks.append([])
+                  elif hunks and line[:1] in (b" ", b"+", b"-"): hunks[-1].append((line[:1],line[1:]))
+                  elif hunks and line.startswith(b"\\ No newline"): raise RuntimeError("Non-newline file requires manual review: "+path)
+              return hunks
+          def apply(original,hunks,path,allow_status):
+              s=original
+              for h in hunks:
+                  old=b"".join(l for k,l in h if k!=b"+")
+                  new=b"".join(l for k,l in h if k!=b"-")
+                  if old and s.count(old)==1:
+                      s=s.replace(old,new,1)
+                      continue
+                  if allow_status and path=="docs/status.md":
+                      add=[l for k,l in h if k==b"+"]
+                      remove=[l for k,l in h if k==b"-"]
+                      if len(add)==1 and not remove and add[0].startswith(b"| UTF-8 plugin text |"):
+                          anchor=[l for k,l in h if k==b" " and l.startswith(b"| Simplified Chinese text encoding |")]
+                          if len(anchor)==1 and s.count(anchor[0])==1 and add[0] not in s:
+                              s=s.replace(anchor[0],anchor[0]+add[0],1); continue
+                      if len(add)==len(remove)==1 and remove[0].startswith(b"| CJK font fallback |") and s.count(remove[0])==1:
+                          s=s.replace(remove[0],add[0],1); continue
+                  raise RuntimeError("Unresolved overlapping hunk: "+path)
+              return s
+          scope=set(git("diff","--name-only","-z",base,head).stdout.decode().strip("\0").split("\0"))
+          patchfile=pathlib.Path(os.environ["RUNNER_TEMP"])/"branch.patch"
+          patchfile.write_bytes(git("diff","--binary","--full-index","--no-renames",base,head).stdout)
+          git("checkout","--detach",main)
+          r=git("apply","--3way","--index",str(patchfile),check=False)
+          print(r.stderr.decode(errors="replace"))
+          if r.returncode:
+              conflicts=[p for p in git("diff","--name-only","--diff-filter=U","-z").stdout.decode().split("\0") if p]
+              if not conflicts: raise RuntimeError("Patch failed without resolvable conflicts")
+              for path in conflicts:
+                  hs=patch(path)
+                  if not hs or apply(blob(base,path),hs,path,False)!=blob(head,path):
+                      raise RuntimeError("Original branch patch cannot be reconstructed exactly: "+path)
+                  merged=apply(blob(main,path),hs,path,True)
+                  pathlib.Path(path).write_bytes(merged)
+                  git("add","--",path)
+                  print("Resolved by exact patch context:",path)
+          if git("ls-files","-u").stdout: raise RuntimeError("Unresolved index")
+          changed=set(git("diff","--cached","--name-only","-z",main).stdout.decode().strip("\0").split("\0"))
+          if changed != scope: raise RuntimeError("PR scope mismatch: expected "+str(sorted(scope))+" got "+str(sorted(changed)))
+          git("diff","--cached","--check",main)
+          for path in sorted(changed):
+              if path.startswith("lang/") and path.endswith(".toml"):
+                  with open(path,"rb") as f: tomllib.load(f)
+          if "tools/smoke/scenarios.toml" in changed:
+              with open("tools/smoke/scenarios.toml","rb") as f: after=tomllib.load(f)
+              before=tomllib.loads(blob(main,"tools/smoke/scenarios.toml").decode())
+              old={s["name"]:s for s in before["scenario"]}
+              new={s["name"]:s for s in after["scenario"]}
+              if len(new)!=len(after["scenario"]) or any(new.get(n)!=s for n,s in old.items()):
+                  raise RuntimeError("Existing smoke scenario modified or removed")
+              expected={"code-page-65001","code-page-utf8-auto"} if os.environ["PR"]=="6483" else {"korean-font-fallback"}
+              if set(new)-set(old)!=expected: raise RuntimeError("Unexpected smoke additions")
+              print("Smoke scenarios preserved:",len(old),"added:",sorted(expected))
+          subprocess.run([sys.executable,"tools/smoke","verify"],check=True)
+          # The signed-off old head gives the contributor identity; never substitute a bot identity.
+          name=git("show","-s","--format=%an",head).stdout.decode().strip()
+          email=git("show","-s","--format=%ae",head).stdout.decode().strip()
+          identity=f"{name} <{email}>"
+          if ("Signed-off-by: "+identity) not in git("show","-s","--format=%B",head).stdout.decode():
+              raise RuntimeError("Previous signed-off identity cannot be verified")
+          git("config","user.name",name); git("config","user.email",email)
+          tree=git("write-tree").stdout.decode().strip()
+          candidate=git("commit-tree",tree,"-p",head,"-p",main,"-m","Merge upstream main into Korean support PR #"+os.environ["PR"]+"\n\nPreserve the existing PR scope and all upstream changes.\n\nSigned-off-by: "+identity).stdout.decode().strip()
+          print("Candidate",os.environ["PR"],candidate,"files",len(changed))
+          git("update-ref","refs/heads/candidate",candidate)
+          # A bundle contains the candidate merge object and the resolved blobs. Its two parents
+          # are already on GitHub, so the publishing job needs no private data or game files.
+          subprocess.run(["git","bundle","create",os.environ["RUNNER_TEMP"]+"/candidate.bundle","refs/heads/candidate","^"+head,"^"+main],check=True)
+          pathlib.Path(os.environ["RUNNER_TEMP"],"candidate.sha").write_text(candidate+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ matrix.pr }}
+          path: |
+            ${{ runner.temp }}/candidate.bundle
+            ${{ runner.temp }}/candidate.sha
+          retention-days: 1
+  publish-candidates:
+    needs: prepare
+    if: ${{ always() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: "6483"
+            head: 10d2402454702db5cafe3c0c980595338dbd26c1
+            base: 4d063aa5e850ba38cf63c836dd10ccb843a044a3
+            ref: codex/utf8-decoding-v0.9.2
+          - pr: "6485"
+            head: baf2dcbe7fdcdd4367d7c73fef1700e8985dfd0e
+            base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
+            ref: codex/cjk-utf8-hangul
+          - pr: "6486"
+            head: efbe3a31ab0063f87bc39c568de2ae45f8901d36
+            base: 938372a11d7ec6d73af8077105baf0f69bed7b3a
+            ref: codex/korean-ui-translation
+          - pr: "6512"
+            head: 27dea62ba1494c3c71b59dc8cf0761fccae1ec8b
+            base: 1766e394f0c150fa7e62608bdcae935c0a1bf82a
+            ref: codex/common-menu-localization
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      MAIN: dc8621ad9ee7124fe3d1d23a6f789e8062c81839
+      HEAD: ${{ matrix.head }}
+      PR: ${{ matrix.pr }}
+      SOURCE_REF: ${{ matrix.ref }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-${{ matrix.pr }}
+          path: candidate
+      - name: Publish isolated candidate ref only
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir repo
+          cd repo
+          git init
+          git remote add upstream https://github.com/LootJunkieAzza/NVForever.git
+          git remote add origin https://github.com/munument1/NVForever-korean.git
+          git fetch --no-tags --depth=1 upstream "$MAIN"
+          git fetch --no-tags --depth=1 origin "refs/heads/$SOURCE_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
+          git fetch ../candidate/candidate.bundle refs/heads/candidate:refs/heads/candidate
+          candidate="$(cat ../candidate/candidate.sha)"
+          test "$(git rev-parse refs/heads/candidate)" = "$candidate"
+          test "$(git cat-file -p "$candidate" | grep '^parent ' | head -2 | tr '\n' ' ')" = "parent $HEAD parent $MAIN "
+          ref="refs/heads/codex/sync-korean-20261208-candidate-$PR"
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" push --force-with-lease="$ref:" origin "refs/heads/candidate:$ref"
+          echo "Verified candidate $PR $candidate"
