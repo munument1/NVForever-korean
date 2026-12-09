@@ -1,35 +1,30 @@
-# NVForever 한국어 ESM 패쳐 / New Vegas · TTW
+# Fallout 3NT Korean ESM Patcher
 
-## 패쳐 v0.1.0-beta.1 (프리릴리즈 준비)
+## v0.1 — 게임 데이터 전용 프리릴리즈
 
-이 버전은 게임 데이터 번역 전용입니다. NVForever 실행 파일, 런처, UI 번역, 폰트 및 INI 설정을 설치하거나 수정하지 않습니다.
+Fallout 3, Fallout: New Vegas, Tale of Two Wastelands의 ESM 번역을 UTF-8로 적용합니다.
+엔진, 런처, UI, 폰트, INI는 수정하지 않습니다. Fallout 4는 지원하지 않습니다.
 
-| 항목 | 고르는 폴더 | 하는 일 |
+| 항목 | 고르는 폴더 | 적용 범위 |
 |---|---|---|
-| 1. New Vegas ESM 번역 | New Vegas 게임 폴더 | Steam 영문 원본 FalloutNV.esm과 DLC에 번역 적용 |
-| 2. TTW 번역 | TTW 설치 결과 폴더 (TaleOfTwoWastelands.esm이 있는 곳) | TTW가 만든 Fallout 3·New Vegas ESM에 번역 적용 |
+| New Vegas | 게임 폴더 | 원본 본편 및 DLC 9개 |
+| Fallout 3 | 게임 폴더 | 원본 본편 및 DLC 5개 |
+| TTW | TaleOfTwoWastelands.esm이 있는 폴더 | TTW 변환본, 본편·DLC, TTW·YUPTTW |
 
-게임을 종료한 뒤 필요한 항목만 선택합니다. 각 항목의 적용과 복원은 독립적입니다.
-- 원본은 같은 폴더 안 esm-ko-backup에 보관합니다.
-- TTW를 게임 Data 폴더에 설치했다면 2번만 선택하세요.
-- TTW 설치기를 다시 돌리기 전에는 복원하세요.
-- 이미 번역된 ESM을 사용한다면 재적용할 필요는 없습니다.
-- 기존 커스텀 엔진 사용자는 이전 배포본의 복원 기능 또는 새 공식 엔진 설치 폴더를 사용하세요. 이 패쳐는 nvf-korean-backup을 수정하지 않습니다.
+- 원본 게임 번역과 TTW 번역은 서로 다른 레코드 매칭 방식으로 적용합니다.
+- 기존 UTF-8 한글을 보존하고, TTW에 남은 식별 가능한 CP949 및 정확히 확인된 깨짐 패턴은 UTF-8로 복구합니다. 불확실한 문자열은 임의로 덮어쓰지 않습니다.
+- 원본 게임 백업은 esm-ko-backup, TTW 적용 직전 사본은 esm-ko-backup-ttw에 보존합니다. 이전 버전의 TTW 백업은 이전 버전으로 복원하세요.
+- TTW 변환본에는 원본 게임 번역을 적용하지 마세요. TTW 설치기는 원본 ESM을 요구할 수 있으므로 영문 원본으로 설치한 후 TTW 번역을 적용하는 방법을 권장합니다. 이미 한글화된 변환 결과물은 별도로 처리하지만 실제 TTW 설치기 자체의 호환을 보장하지 않습니다.
+- 모든 새 번역은 UTF-8입니다. NVForever의 UTF-8 및 한국어 렌더링 지원 또는 이에 상응하는 게임 실행 환경이 필요합니다. Fallout 3 원본 엔진의 UTF-8 인게임 표시는 미검증입니다.
+- 번역 표·사전은 이전 배포본의 자료를 재사용합니다. 원본 ESM·ESP·BSA는 포함하지 않습니다.
+- 정식 한국어 지원 NVForever가 배포되고 호환성을 확인한 이후 v1.0을 계획합니다.
 
-**호환성:** UTF-8/CP65001 및 한글 렌더링을 지원하는 NVForever 빌드가 필요합니다. 공식 지원 관련 PR이 병합되기 전에는 공식 배포본에서 한글 표시가 보장되지 않습니다. 한국어 UI 설정과 글꼴은 엔진의 기능을 따릅니다. ESM 적용 성공과 엔진의 게임 내 표시 검증은 별개입니다.
-
-번역 자료: 기존 번역 표, TTW·YUP xTranslator 사전 및 보충 번역을 재사용합니다. 원본 ESM·ESP·BSA는 포함하지 않습니다.
-
-패쳐 빌드: 번역 표와 사전은 저장소 밖의 기존 배포용 자료를 사용하세요.
+패처 빌드: 기존 배포용 자료를 저장소 밖에서 준비하세요.
 ```powershell
 python build_package.py --tables <tables> --sst <ttw.sst> <yupttw.sst> --extra <supplement.json>
 python -m unittest -v
 python -m PyInstaller patcher.spec
 ```
-PyInstaller와 아이콘 변환용 Pillow가 필요합니다. Linux는 [Linux 안내](../../docs/korean-linux.md)를 참고하세요.
-
-### 검증 상태
-아래 기존 번역 통계는 이전 버전의 자료입니다. 이 프리릴리즈 소스의 테스트, Windows/Linux 실행 파일 빌드 및 공식 엔진 인게임 검증은 별도로 완료해야 합니다.
 
 ## 명령줄 도구 (`esm_ko.py`)
 
@@ -73,14 +68,13 @@ python esm_ko.py restore --data "C:\...\Fallout New Vegas\Data"
 
 ## TTW, Fallout34 등 설치기
 
-이 설치기들은 영문 원본 ESM을 확인합니다. **먼저 restore로 원본을 되돌린 뒤** 설치기를 실행하고,
-끝나면 다시 apply 하세요.
+설치기 자체는 영문 원본 ESM을 요구할 수 있습니다. 영문으로 복원한 뒤 TTW를 설치하고 apply-ttw를 사용하는 방법을 권장합니다. 이미 한글화된 TTW 변환 결과물은 기존 번역을 보존하며 적용합니다. TTW 복원은 restore --ttw를 사용하세요.
 
 ### TTW 결과물 번역
 
 TTW는 Fallout 3 ESM을 New Vegas 형식으로 바꾸면서 FormID 앞자리와 레코드 구조를 바꿉니다.
 `apply-ttw`는 레코드를 **원래 파일과 ID**로 찾고, 지금 문장이 번역 표를 만든 **영문 원문과 같을 때만**
-바꿉니다. TTW가 고친 문장이나 새로 넣은 문장은 xTranslator 사전(`.sst`)에서 같은 레코드·필드·영문을 찾아 채웁니다.
+바꿉니다. 이미 한글이면 보존하고 식별 가능한 기존 CP949는 UTF-8로 변환합니다. TTW가 고친 문장이나 새로 넣은 문장은 xTranslator 사전(`.sst`)에서 같은 레코드·필드·영문을 찾아 채웁니다.
 
 ```powershell
 python esm_ko.py apply-ttw --data D:\TTW --tables tables\Fallout3 tables\FalloutNV --sst "F:\...\UserDictionaries\FalloutNV\taleoftwowastelands_en_ko.sst" "F:\...\UserDictionaries\FalloutNV\yupttw_en_ko.sst"
@@ -121,7 +115,7 @@ TTW 3.x 결과물 사본에서 측정한 한국어 비율입니다.
 무기 VATS 이름, 지역 지도 이름, 텍스트 NOTE, 문자열 GMST, 신체 부위 이름(VATS), 능력치 약칭,
 활성화 문구(New Vegas). 스크립트 안의 문자열과 음성은 다루지 않습니다.
 
-## 검증 결과
+## 기존 버전 검증 기록
 
 한국어 ESM에서 번역 표를 만든 뒤 Steam 영문 원본에 적용하고, 결과를 한국어 ESM과 다시 비교했습니다.
 
@@ -132,6 +126,10 @@ TTW 3.x 결과물 사본에서 측정한 한국어 비율입니다.
 
 결과 파일은 한국어 ESM보다 0.1~3% 큽니다. 압축 레코드를 다시 압축하는 수준이 다르고,
 월드맵 캐시(`WRLD` `OFST`)를 영문 원본 그대로 두기 때문입니다. 문자열은 같습니다.
+
+## v0.1 로컬 검증
+
+보관 중인 영문 원본 Fallout 3 ESM 6개와 해당 번역 표로 UTF-8 적용, 재적용, 원본 복원 해시를 검사했습니다. 적용 문자열 63,242개, 구조 불일치 0, 누락 레코드 0입니다. TTW ESM 3개 사본(Anchorage, TaleOfTwoWastelands, YUPTTW)의 적용 및 별도 백업·복원도 통과했습니다. 단위 테스트: Windows 24개 통과(4개 Linux 전용 제외), WSL Linux 28개 통과. 실제 한글화된 원본을 사용하는 TTW 설치기 실행 및 게임 내 표시 검증은 미실시입니다.
 
 ## 테스트
 

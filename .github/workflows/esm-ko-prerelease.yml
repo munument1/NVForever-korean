@@ -1,29 +1,29 @@
-name: ESM-only Korean patcher prerelease
+name: Fallout 3NT Korean ESM Patcher prerelease
 on:
   push:
-    branches: [codex/esm-only-v0.1.0-beta.1]
+    branches: [release/3nt-v0.1]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: esm-only-beta-1
+  group: 3nt-v0.1
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.repository == 'munument1/NVForever-korean' && github.ref == 'refs/heads/codex/esm-only-v0.1.0-beta.1'
+    if: github.repository == 'munument1/NVForever-korean' && github.ref == 'refs/heads/release/3nt-v0.1'
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             platform: windows
-            exe: NVForeverKoreanPatcher.exe
+            exe: Fallout3NTKoreanPatcher.exe
           - os: ubuntu-24.04
             platform: linux
-            exe: NVForeverKoreanPatcher
+            exe: Fallout3NTKoreanPatcher
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -61,10 +61,10 @@ jobs:
           python -c 'import subprocess,sys,json,pathlib; p=pathlib.Path("check.json").resolve(); subprocess.run([str(pathlib.Path("dist",sys.argv[1]).resolve()),"--check",str(p)],check=True,timeout=120); d=json.loads(p.read_text(encoding="utf-8")); assert all(d["tables"].values()) and d["dictionaries"] and d["extra_lines"] > 0 and "nvforever" not in d; print(d)' "$EXE"
           mkdir release
           if [ "${{ matrix.platform }}" = "windows" ]; then
-            cp "dist/$EXE" release/NVForeverKoreanPatcher.exe
+            cp "dist/$EXE" release/Fallout3NTKoreanPatcher.exe
           else
             chmod +x "dist/$EXE"
-            tar -C dist -czf release/NVForeverKoreanPatcher-linux-x86_64.tar.gz "$EXE"
+            tar -C dist -czf release/Fallout3NTKoreanPatcher-linux-x86_64.tar.gz "$EXE"
           fi
           cp LICENSE release/PATCHER-LICENSE.txt
       - uses: actions/upload-artifact@v4
@@ -75,7 +75,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.repository == 'munument1/NVForever-korean' && github.ref == 'refs/heads/codex/esm-only-v0.1.0-beta.1'
+    if: github.repository == 'munument1/NVForever-korean' && github.ref == 'refs/heads/release/3nt-v0.1'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -91,26 +91,23 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd release
-          sha256sum NVForeverKoreanPatcher.exe NVForeverKoreanPatcher-linux-x86_64.tar.gz PATCHER-LICENSE.txt > SHA256SUMS.txt
+          sha256sum Fallout3NTKoreanPatcher.exe Fallout3NTKoreanPatcher-linux-x86_64.tar.gz PATCHER-LICENSE.txt > SHA256SUMS.txt
           cat > notes.md <<'EOF'
-          # NVForever ESM 한글 패쳐 v0.1.0-beta.1
-          게임 데이터 전용 프리릴리즈입니다. 기존 정식 배포본은 유지합니다.
+          # Fallout 3NT Korean ESM Patcher v0.1
+          Fallout 3 · New Vegas · Tale of Two Wastelands 게임 데이터 전용 프리릴리즈입니다. 이전 릴리즈는 유지합니다.
 
-          - New Vegas 본편·DLC 및 TTW ESM 한글화, 백업·복원 유지
-          - NVForever 엔진, 런처, UI 파일, 폰트, INI 교체 기능 제거
-          - 이전 배포본의 번역 표·TTW/YUP 사전 및 보충 번역을 그대로 재사용
-          - 게임 원본 ESM·ESP·BSA 미포함
+          - Fallout 3 본편 및 DLC 5개 독립 번역 추가. 모든 번역은 UTF-8로 출력합니다.
+          - New Vegas 본편·DLC 및 TTW 번역 유지. TTW 변환본의 기존 UTF-8 한글 보존, 식별 가능한 CP949 및 정확한 깨짐 패턴 복구.
+          - 원본 게임 백업과 TTW 변환 후 백업을 분리합니다. TTW 설치기 자체가 영문 원본을 요구할 수 있으므로 영문으로 설치한 뒤 TTW 패치를 권장합니다.
+          - 엔진·런처·UI·폰트·INI 수정 및 원본 게임 파일 배포 없음. Fallout 4 미지원.
+          - UTF-8 한글 렌더링을 지원하는 실행 환경이 필요합니다. Fallout 3 원본 엔진의 UTF-8 표시 및 한글 원본을 사용한 TTW 설치기 실행은 미검증입니다.
+          - Windows x64 EXE, Linux x86_64 tar.gz (Ubuntu 24.04, glibc 2.39 이상). 정식 NVForever 한국어 지원 배포와 호환 검증 후 v1.0을 계획합니다.
 
-          **호환성:** UTF-8/CP65001과 한글 렌더링을 지원하는 NVForever 빌드가 별도로 필요합니다. 공식 지원 관련 PR #6483, #6485, #6486은 실제 병합 및 배포 버전을 확인하세요. 기존 커스텀 엔진의 복원은 이전 패쳐에서 진행하거나 공식 엔진을 별도 폴더에 설치하세요.
-
-          Windows x64: EXE 실행. Linux x86_64: tar.gz 압축 해제 후 실행 (Ubuntu 24.04 빌드, glibc 2.39 이상, 설치된 한국어 글꼴 권장). 게임을 종료하고 New Vegas 또는 TTW 폴더를 선택하세요. TTW가 게임 Data 폴더에 있으면 TTW만 선택합니다. 백업은 esm-ko-backup에 보존됩니다.
-
-          자동 검증: Windows/Linux Python 단위 테스트, 패키지 내 번역 자료 바이트 비교, 이전 EXE의 SHA-256 확인, 새 실행 파일 --check. 실제 게임 파일 적용/복원, 공식 엔진 인게임 표시 및 Steam Deck 실기 테스트는 이번 빌드에서 수행하지 않았습니다.
-
-          번역 자료의 권리는 기존 번역자에게 있으며 이전 릴리즈의 자료를 재사용합니다. 패쳐 코드 MIT 라이선스. 소스는 이 태그의 tools/esm-ko에 있습니다.
+          빌드 검증: Windows/Linux 단위 테스트, 기존 배포 자료 해시 및 내장 번역 자료 바이트 비교, 실행 파일 --check. 게임 실행은 별도 검증 대상입니다.
+          기존 번역 자료의 권리는 각 권리자에게 있으며 이전 공개 자료를 재사용합니다. 패처 코드 MIT. 소스는 태그의 tools/esm-ko에 있습니다.
           EOF
-          if gh release view v0.1.0-beta.1 >/dev/null 2>&1; then
+          if gh release view v0.1 >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite.'
             exit 1
           fi
-          gh release create v0.1.0-beta.1 NVForeverKoreanPatcher.exe NVForeverKoreanPatcher-linux-x86_64.tar.gz PATCHER-LICENSE.txt SHA256SUMS.txt --target "$GITHUB_SHA" --title 'NVForever ESM 한글 패쳐 v0.1.0-beta.1' --prerelease --latest=false --notes-file notes.md
+          gh release create v0.1 Fallout3NTKoreanPatcher.exe Fallout3NTKoreanPatcher-linux-x86_64.tar.gz PATCHER-LICENSE.txt SHA256SUMS.txt --target "$GITHUB_SHA" --title 'Fallout 3NT Korean ESM Patcher v0.1' --prerelease --latest=false --notes-file notes.md

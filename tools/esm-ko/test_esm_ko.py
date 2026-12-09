@@ -175,6 +175,48 @@ class TextTests(unittest.TestCase):
         self.assertEqual(stats["changed"], 1)
         self.assertIn(b"XXXX", result)
 
+    def test_legacy_korean_ttw_normalization_and_english_matching(self):
+        def item(form, text):
+            return record(b"MISC", form, field(b"FULL", text + b"\0"))
+        head = record(b"TES4", 0, b"")
+        en = head + item(1, b"Laser") + item(2, b"Gun") + item(3, b"Water")
+        ko = head + item(1, "레이저".encode()) + item(2, "총".encode()) + item(3, "물".encode())
+        table = extract_changes(ko, en)
+        table["plugin"] = "Fallout3.esm"
+        converted = head + item(1, "기존 번역".encode()) + item(2, "총".encode("cp949")) + item(3, b"Water")
+        out, stats = translate_by_text(converted, "Fallout3.esm", [table], recover_legacy=True)
+        self.assertEqual(out, head + item(1, "기존 번역".encode()) + item(2, "총".encode()) + item(3, "물".encode()))
+        self.assertEqual((stats["preserved"], stats["normalized"], stats["changed"]), (1, 1, 1))
+        again, stats = translate_by_text(out, "Fallout3.esm", [table], recover_legacy=True)
+        self.assertEqual(again, out)
+        self.assertEqual(stats["normalized"], 0)
+        mojibake = head + item(1, "레이저".encode("cp949").decode("latin-1").encode())
+        self.assertEqual(translate_by_text(mojibake, "Fallout3.esm", [table], recover_legacy=True)[0],
+                         head + item(1, "레이저".encode()))
+
+    def test_ttw_recovers_only_exact_known_corruption(self):
+        en = plugin("Laser")
+        ko = plugin("레이저 소총")
+        table = extract_changes(ko, en)
+        table["plugin"] = "Fallout3.esm"
+        for source, wrong in (("cp949", "utf-8"), ("cp949", "cp1252"), ("utf-8", "cp1252")):
+            corrupted = "레이저 소총".encode(source).decode(wrong, errors="replace")
+            out, stats = translate_by_text(plugin(corrupted), "Fallout3.esm", [table], recover_legacy=True)
+            self.assertEqual(out, ko)
+            self.assertEqual(stats["normalized"], 1)
+        unknown = plugin("TTW \ufffd unknown")
+        out, stats = translate_by_text(unknown, "Fallout3.esm", [table], recover_legacy=True)
+        self.assertEqual(out, unknown)
+        self.assertEqual(stats["unresolved"], 1)
+
+    def test_fo3_utf8_preserves_characters_outside_cp949(self):
+        en = plugin("Quest", "first")
+        ko = plugin("퀘스트", "특수 ©")
+        table = extract_changes(ko, en)
+        out, stats = translate(en, table)
+        self.assertEqual(out, ko)
+        self.assertEqual(stats["changed"], 2)
+
 
 class PatchTests(unittest.TestCase):
     def setUp(self):
@@ -199,6 +241,22 @@ class PatchTests(unittest.TestCase):
         esm_ko.restore(self.data, log=self.logs.append)
         self.assertEqual(target.read_bytes(), plugin("Quest"))
         self.assertFalse((self.data / esm_ko.BACKUP / esm_ko.STATE).exists())
+
+    def test_ttw_uses_separate_snapshot_after_original_patch(self):
+        esm_ko.apply(self.data, self.root / "tables", self.logs.append)
+        target = self.data / "Test.esm"
+        legacy = (self.data / esm_ko.BACKUP / esm_ko.STATE).read_bytes()
+        converted = plugin("퀘스트") + record(b"MISC", 321, field(b"FULL", "기존 한글".encode("cp949") + b"\0"))
+        target.write_bytes(converted)
+        other = self.data / "Other.esp"
+        other.write_bytes(b"not a supported master")
+        esm_ko.apply_ttw(self.data, [self.root / "tables"], log=self.logs.append)
+        self.assertIn("기존 한글".encode(), target.read_bytes())
+        self.assertEqual((self.data / esm_ko.BACKUP / esm_ko.STATE).read_bytes(), legacy)
+        self.assertEqual(other.read_bytes(), b"not a supported master")
+        esm_ko.restore(self.data, log=self.logs.append, backup_name=esm_ko.TTW_BACKUP)
+        self.assertEqual(target.read_bytes(), converted)
+        self.assertEqual((self.data / esm_ko.BACKUP / esm_ko.STATE).read_bytes(), legacy)
 
     def test_restore_refuses_a_file_changed_after_patching(self):
         esm_ko.apply(self.data, self.root / "tables", self.logs.append)

@@ -1,4 +1,4 @@
-# PyInstaller: one NVForeverKoreanPatcher.exe with package/ inside (build_package.py first).
+# PyInstaller: one Fallout3NTKoreanPatcher.exe with package/ inside (build_package.py first).
 from pathlib import Path
 import os
 
@@ -9,5 +9,5 @@ package = os.environ.get("NVF_PATCHER_PACKAGE", str(Path(SPECPATH) / "package"))
 payload = [(str(Path(package) / name), f"package/{name}") for name in ("tables", "sst", "extra")]
 a = Analysis(["patcher.py"], datas=payload + [(str(icon), "ui")], excludes=["unittest"])
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="NVForeverKoreanPatcher", console=False, upx=False,
+exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="Fallout3NTKoreanPatcher", console=False, upx=False,
           icon=str(icon) if os.name == "nt" else None)

@@ -1,5 +1,5 @@
-"""NVForever Korean ESM patcher (0.1.0-beta.1).
-Two independent options: New Vegas masters and TTW masters.
+"""Fallout 3NT Korean ESM Patcher (0.1).
+Three independent options: Fallout 3, New Vegas and TTW masters.
 No engine, launcher, interface files, or NVForever settings are installed.
 Translation data is in package/ beside this file or in the executable.
 """
@@ -13,7 +13,8 @@ import re
 
 import esm_ko
 
-VERSION = "0.1.0-beta.1"
+VERSION = "0.1"
+TITLE = "Fallout 3NT Korean ESM Patcher"
 
 
 def package_dir():
@@ -22,19 +23,21 @@ def package_dir():
     return Path(__file__).resolve().parent / "package"
 
 
-def new_vegas_folder():
-    """The folder the game's installer recorded, else the usual Steam place."""
+def game_folder(registry_name, steam_names, validator):
     if os.name == "nt":
         import winreg
-        for key in (r"SOFTWARE\WOW6432Node\Bethesda Softworks\FalloutNV", r"SOFTWARE\Bethesda Softworks\FalloutNV"):
+        for base in (r"SOFTWARE\WOW6432Node\Bethesda Softworks", r"SOFTWARE\Bethesda Softworks"):
             try:
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
-                    return winreg.QueryValueEx(k, "Installed Path")[0].rstrip("\\")
-            except OSError:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base + "\\" + registry_name) as k:
+                    path = winreg.QueryValueEx(k, "Installed Path")[0].rstrip("\\")
+                    validator(path)
+                    return path
+            except (OSError, ValueError):
                 pass
-        return r"C:\Program Files (x86)\Steam\steamapps\common\Fallout New Vegas"
-    home = Path.home()
-    roots = [home / ".local/share/Steam", home / ".steam/steam", home / ".var/app/com.valvesoftware.Steam/data/Steam"]
+        roots = [Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam"]
+    else:
+        home = Path.home()
+        roots = [home / ".local/share/Steam", home / ".steam/steam", home / ".var/app/com.valvesoftware.Steam/data/Steam"]
     libraries = list(roots)
     for root in roots:
         try:
@@ -43,25 +46,43 @@ def new_vegas_folder():
             continue
         libraries.extend(Path(path.replace("\\\\", "\\")) for path in re.findall(r'"path"\s*"([^"\n]+)"', text))
     for library in libraries:
-        game = library / "steamapps/common/Fallout New Vegas"
-        try:
-            nv_data(game)
-            return str(game)
-        except (OSError, ValueError):
-            continue
+        for name in steam_names:
+            game = library / "steamapps/common" / name
+            try:
+                validator(game)
+                return str(game)
+            except (OSError, ValueError):
+                continue
     return ""
 
 
-# ---- options 1 and 2 -------------------------------------------------------------------
+def new_vegas_folder():
+    return game_folder("FalloutNV", ("Fallout New Vegas",), nv_data)
 
-def nv_data(game):
+
+def fallout3_folder():
+    return game_folder("Fallout3", ("Fallout 3 goty", "Fallout 3 GOTY", "Fallout 3"), fo3_data)
+
+
+def game_data(game, master):
     game = Path(game).expanduser().resolve()
     candidates = [p for p in game.iterdir() if p.is_dir() and p.name.casefold() == "data"] if game.is_dir() else []
     if len(candidates) > 1:
         raise ValueError("Data와 data 폴더가 함께 있습니다. 사용할 게임 데이터 폴더를 먼저 정리하세요")
     data = candidates[0] if candidates else game / "Data"
-    if not data.is_dir() or esm_ko.plugin_path(data, "FalloutNV.esm") is None:
-        raise ValueError("Data\\FalloutNV.esm이 있는 New Vegas 게임 폴더를 선택하세요")
+    if not data.is_dir() or esm_ko.plugin_path(data, master) is None:
+        raise ValueError(f"Data/{master}가 있는 게임 폴더를 선택하세요")
+    return data
+
+
+def nv_data(game):
+    return game_data(game, "FalloutNV.esm")
+
+
+def fo3_data(game):
+    data = game_data(game, "Fallout3.esm")
+    if any(esm_ko.plugin_path(data, name) is not None for name in ("FalloutNV.esm", "TaleOfTwoWastelands.esm")):
+        raise ValueError("TTW 변환본에는 Fallout 3 독립 패치를 적용할 수 없습니다. TTW 항목을 선택하세요")
     return data
 
 
@@ -79,8 +100,26 @@ def same_data_folder(game, ttw):
         return False  # Invalid selections are reported by the worker.
 
 
+def standalone_nv_data(game):
+    data = nv_data(game)
+    if any(esm_ko.plugin_path(data, name) is not None for name in ("TaleOfTwoWastelands.esm", "Fallout3.esm")):
+        raise ValueError("TTW 항목을 선택하세요. New Vegas 원본 패치 및 복원은 TTW에 적용하지 않습니다")
+    return data
+
+
 def install_nv(game, package, log=print):
-    esm_ko.apply(nv_data(game), package / "tables" / "FalloutNV", log, [package / "extra" / "ttw_extra_ko.json"])
+    esm_ko.apply(standalone_nv_data(game), package / "tables" / "FalloutNV", log, [package / "extra" / "ttw_extra_ko.json"])
+
+
+def install_fo3(game, package, log=print):
+    esm_ko.apply(fo3_data(game), package / "tables" / "Fallout3", log)
+
+
+def restore_ttw(folder, log=print):
+    data = ttw_folder(folder)
+    if not (data / esm_ko.TTW_BACKUP / esm_ko.STATE).exists():
+        raise ValueError("이 버전의 TTW 백업이 없습니다. 이전 버전 백업은 이전 패처에서 복원하세요")
+    esm_ko.restore(data, log=log, backup_name=esm_ko.TTW_BACKUP)
 
 
 def install_ttw(folder, package, log=print):
@@ -97,10 +136,10 @@ def gui():
 
     package = package_dir()
     root = tk.Tk()
-    root.title("NVForever ESM 한글 패쳐")
-    height = min(740, max(680, root.winfo_screenheight() - 100))
+    root.title(TITLE)
+    height = min(850, max(720, root.winfo_screenheight() - 80))
     root.geometry(f"960x{height}")
-    root.minsize(880, 680)
+    root.minsize(880, 720)
     bg, panel, field = "#15191e", "#1d232a", "#101419"
     text, muted, accent, edge = "#e8edf2", "#b1bdca", "#f1b74a", "#465361"
     root.configure(background=bg)
@@ -149,9 +188,9 @@ def gui():
     root.iconphoto(True, icon)
     mark = icon.subsample(2, 2)
     ttk.Label(header, image=mark).pack(side="left", padx=(0, 10))
-    ttk.Label(header, text="NVForever ESM 한글 패쳐", font=(face, 21, "bold")).pack(side="left")
+    ttk.Label(header, text=TITLE, font=(face, 19, "bold")).pack(side="left")
     ttk.Label(header, text=f"v{VERSION}", foreground=accent).pack(side="right")
-    ttk.Label(frame, text="New Vegas 또는 TTW의 ESM만 번역합니다. 엔진·런처·설정은 변경하지 않습니다.",
+    ttk.Label(frame, text="Fallout 3 · New Vegas · TTW ESM 번역. 엔진·런처·글꼴·설정은 변경하지 않습니다.",
               style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(8, 14))
 
     options, inputs = [], []
@@ -192,10 +231,13 @@ def gui():
             inputs.extend([entry, browse])
             rows.append(var)
         options.append((on, rows))
+        return box
 
     option("1. New Vegas ESM 번역", "Steam 영문 원본 FalloutNV.esm과 DLC에 한국어 번역을 적용합니다.",
            [("게임 폴더", new_vegas_folder())])
-    option("2. TTW 번역", "영문 원본으로 설치한 TTW 결과물에 적용합니다. TTW 설치기를 다시 실행할 때는 먼저 복원하세요.",
+    option("2. Fallout 3 ESM 번역", "원본 Fallout3.esm 및 DLC 전용. UTF-8 한글 표시를 지원하는 실행 환경이 필요합니다.",
+           [("게임 폴더", fallout3_folder())])
+    option("3. TTW 번역", "TTW 변환 결과물에 적용합니다. 기존 한글을 보존하고 식별 가능한 CP949를 UTF-8로 변환합니다.",
            [("TTW 폴더", "")])
     sections.bind("<Configure>", lambda e: [label.configure(wraplength=max(420, e.width - 32)) for label in notes])
 
@@ -216,9 +258,10 @@ def gui():
         if any(not all(paths) for _, paths in chosen):
             messagebox.showerror("경로", "선택한 항목의 폴더를 모두 지정하세요", parent=root)
             return
-        same = {0, 1} <= {i for i, _ in chosen} and same_data_folder(chosen[0][1][0], chosen[1][1][0])
+        paths_by_option = {i: paths[0] for i, paths in chosen}
+        same = {0, 2} <= paths_by_option.keys() and same_data_folder(paths_by_option[0], paths_by_option[2])
         if same and kind == "apply":
-            messagebox.showerror("경로", "TTW를 게임 Data 폴더에 설치했다면 2번(TTW)만 고르세요. "
+            messagebox.showerror("경로", "TTW를 게임 Data 폴더에 설치했다면 3번(TTW)만 고르세요. "
                                  "TTW 번역이 New Vegas ESM도 함께 번역합니다.", parent=root)
             return
         busy = True
@@ -235,10 +278,12 @@ def gui():
                 try:
                     if kind == "apply":
                         [lambda: install_nv(paths[0], package, messages.put),
+                         lambda: install_fo3(paths[0], package, messages.put),
                          lambda: install_ttw(paths[0], package, messages.put)][i]()
                     else:
-                        [lambda: esm_ko.restore(nv_data(paths[0]), log=messages.put),
-                         lambda: esm_ko.restore(ttw_folder(paths[0]), log=messages.put)][i]()
+                        [lambda: esm_ko.restore(standalone_nv_data(paths[0]), log=messages.put),
+                         lambda: esm_ko.restore(fo3_data(paths[0]), log=messages.put),
+                         lambda: restore_ttw(paths[0], log=messages.put)][i]()
                 except Exception as error:
                     errors += 1
                     messages.put(f"오류  {error}")
@@ -268,7 +313,7 @@ def gui():
     scrollbar.grid(row=0, column=1, sticky="ns")
     output.configure(yscrollcommand=scrollbar.set)
     output.tag_configure("error", foreground="#ffb4a9")
-    output.insert("end", "게임을 종료한 뒤 적용하세요. 한글 표시는 UTF-8 및 한글 렌더링을 지원하는 NVForever 빌드가 필요합니다.\n")
+    output.insert("end", "게임을 종료한 뒤 적용하세요. 모든 번역은 UTF-8로 저장합니다. UTF-8 한글 표시 환경이 필요합니다.\n")
     output.configure(state="disabled")
     progress = ttk.Progressbar(frame, mode="determinate")
     progress.grid(row=6, column=0, sticky="ew", pady=(8, 0))

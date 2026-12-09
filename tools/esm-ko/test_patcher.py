@@ -42,7 +42,6 @@ class PatcherTests(unittest.TestCase):
             data = root / "Data"
             data.mkdir()
             (data / "FalloutNV.esm").write_bytes(b"test")
-            (data / "TaleOfTwoWastelands.esm").write_bytes(b"test")
             package = root / "package"
             (package / "sst").mkdir(parents=True)
             dictionary = package / "sst/ttw.sst"
@@ -50,11 +49,30 @@ class PatcherTests(unittest.TestCase):
             log = lambda _: None
             with patch.object(esm_ko, "apply") as apply, patch.object(esm_ko, "apply_ttw") as apply_ttw:
                 patcher.install_nv(root, package, log)
+                (data / "TaleOfTwoWastelands.esm").write_bytes(b"test")
                 patcher.install_ttw(data, package, log)
             extra = [package / "extra/ttw_extra_ko.json"]
             apply.assert_called_once_with(data.resolve(), package / "tables/FalloutNV", log, extra)
             apply_ttw.assert_called_once_with(data.resolve(), [package / "tables/Fallout3", package / "tables/FalloutNV"],
                                               [dictionary], extra, log)
+
+    def test_fo3_mode_does_not_use_ttw_supplements_and_rejects_ttw(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "Data"
+            data.mkdir()
+            (data / "Fallout3.esm").touch()
+            package = root / "package"
+            log = lambda _: None
+            with patch.object(esm_ko, "apply") as apply:
+                patcher.install_fo3(root, package, log)
+                apply.assert_called_once_with(data.resolve(), package / "tables/Fallout3", log)
+            (data / "FalloutNV.esm").touch()
+            (data / "TaleOfTwoWastelands.esm").touch()
+            with self.assertRaises(ValueError):
+                patcher.install_fo3(root, package, log)
+            with self.assertRaises(ValueError):
+                patcher.install_nv(root, package, log)
 
 
 @unittest.skipIf(os.name == "nt", "native Linux permissions and paths")

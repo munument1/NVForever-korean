@@ -17,6 +17,7 @@ from esm_text import digest, english_key, extract_changes, translate, translate_
 import sst
 
 BACKUP = "esm-ko-backup"
+TTW_BACKUP = "esm-ko-backup-ttw"
 STATE = "state.json"
 
 
@@ -143,19 +144,24 @@ def apply_ttw(data_dir, tables_dirs, sst_files=(), extra_files=(), log=print):
     dictionary = sst.by_text(sst_files)
     extra = load_extra(extra_files)
 
+    names = {table["plugin"].casefold() for table in tables} | {"taleoftwowastelands.esm", "yupttw.esm"}
     def jobs():
-        for target in plugins_in(data_dir):
+        for name in sorted(names):
+            target = plugin_path(data_dir, name)
+            if target is None:
+                continue
             def run(original, name=target.name):
-                result, stats = translate_by_text(original, name, tables, dictionary, extra)
+                result, stats = translate_by_text(original, name, tables, dictionary, extra, recover_legacy=True)
                 log(f"{name}  번역 표 {stats['changed']} / 사전 {stats['dictionary']} / 같은 영문 {stats['shared']} / "
                     f"보충 {stats['extra']} / 이미 같음 {stats['already']} / 영문이 달라 건너뜀 {stats['english_differs']}")
+                log(f"{name}  기존 한글 보존 {stats['preserved']} / CP949·변환 한글 UTF-8 정규화 {stats['normalized']} / 복구 불확실 {stats['unresolved']}")
                 return result
             yield target.name, run
-    _patch(Path(data_dir), jobs(), log)
+    _patch(Path(data_dir), jobs(), log, TTW_BACKUP)
 
 
-def _patch(data_dir, jobs, log):
-    backup = data_dir / BACKUP  # inside: a sibling would be a mod beside an MO2 mod folder
+def _patch(data_dir, jobs, log, backup_name=BACKUP):
+    backup = data_dir / backup_name  # inside: a sibling would be a mod beside an MO2 mod folder
     if (backup / STATE).exists():
         raise ValueError(f"이미 패치되어 있습니다. 먼저 restore를 실행하세요 ({backup})")
     entries = []
@@ -178,18 +184,19 @@ def _patch(data_dir, jobs, log):
     except BaseException:
         if entries:
             log("오류가 나서 바꾼 파일을 되돌립니다")
-            restore(data_dir, log=log, entries=entries)
+            restore(data_dir, log=log, entries=entries, backup_name=backup_name)
         raise
     if not entries:
         log("바뀐 파일이 없습니다")
         return
-    log(f"완료. 원본은 {backup}에 있습니다. 되돌리려면 restore를 실행하세요")
+    command = "restore --ttw" if backup_name == TTW_BACKUP else "restore"
+    log(f"완료. 원본은 {backup}에 있습니다. 되돌리려면 {command}를 실행하세요")
 
 
-def restore(data_dir, force=False, log=print, entries=None):
+def restore(data_dir, force=False, log=print, entries=None, backup_name=BACKUP):
     """Put the originals back; `entries` is apply's own record when it rolls back."""
     data_dir = Path(data_dir)
-    backup = data_dir / BACKUP  # inside: a sibling would be a mod beside an MO2 mod folder
+    backup = data_dir / backup_name  # inside: a sibling would be a mod beside an MO2 mod folder
     state_path = backup / STATE
     if entries is None:
         if not state_path.exists():
@@ -229,6 +236,7 @@ def main(argv=None):
     p = commands.add_parser("restore", help="백업한 원본으로 되돌리기")
     p.add_argument("--data", required=True, help="게임의 Data 폴더")
     p.add_argument("--force", action="store_true", help="패치 후 바뀐 파일도 되돌리기")
+    p.add_argument("--ttw", action="store_true", help="TTW 변환 후 별도 백업 복원")
     args = parser.parse_args(argv)
     try:
         if args.command == "extract":
@@ -238,7 +246,10 @@ def main(argv=None):
         elif args.command == "apply-ttw":
             apply_ttw(args.data, args.tables, args.sst, args.extra)
         else:
-            restore(args.data, args.force)
+            data = Path(args.data)
+            if not args.ttw and data.is_dir() and plugin_path(data, "TaleOfTwoWastelands.esm") is not None:
+                raise ValueError("TTW 폴더는 restore --ttw로 복원하세요. 이전 버전 백업은 이전 패처를 사용하세요")
+            restore(data, args.force, backup_name=TTW_BACKUP if args.ttw else BACKUP)
     except (ValueError, OSError) as error:
         print(f"오류  {error}", file=sys.stderr)
         return 1

@@ -280,7 +280,62 @@ def english_key(raw):
     return _SPACES.sub(" ", text.translate(_SAME).replace("…", "...")).strip()
 
 
-def translate_by_text(data, own_name, tables, dictionary=None, extra=None):
+def _known_korean(raw, known):
+    """Conservatively recover legacy Korean only when the text is identifiable."""
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        decoded = None
+    if decoded is not None:
+        if _HANGUL.search(decoded):
+            return decoded
+        # Some conversions preserve CP949 bytes as Windows-1252/Latin-1 characters.
+        for codec in ("cp1252", "latin-1"):
+            try:
+                candidate = decoded.encode(codec).decode("cp949")
+            except UnicodeError:
+                continue
+            if candidate in known and _HANGUL.search(candidate):
+                return candidate
+        return None
+    try:
+        candidate = raw.decode("cp949")
+    except UnicodeError:
+        return None
+    # Exact known translations include single-character names. For unknown
+    # legacy strings require at least two Hangul syllables, not an isolated
+    # possible misreading of an accented Western character.
+    if _HANGUL.search(candidate) and (candidate in known or len(_HANGUL.findall(candidate)) >= 2):
+        return candidate
+    return None
+
+
+def _recover_corrupted_field(raw, item, lines, tag):
+    """Only reverse a known, exact corruption of a translation in this field.
+    Never replace an unknown TTW-specific sentence solely from its record ID.
+    """
+    candidates = {ko for (field, _), ko in lines.items() if field == tag}
+    if item is not None:
+        candidates.add(item["text"])
+    matches = set()
+    for text in candidates:
+        if not _HANGUL.search(text) or "\ufffd" in text:
+            continue
+        for source in ("cp949", "utf-8"):
+            try:
+                encoded = text.encode(source)
+            except UnicodeEncodeError:
+                continue
+            for wrong in ("utf-8", "cp1252", "latin-1"):
+                if source == wrong:
+                    continue
+                damaged = encoded.decode(wrong, errors="replace")
+                if damaged != text and damaged.encode("utf-8") == raw:
+                    matches.add(text)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def translate_by_text(data, own_name, tables, dictionary=None, extra=None, recover_legacy=False):
     """Apply tables to a converted plugin (TTW): records are found by their original file
     and ID, whatever the master index, and a field is replaced only while its text is still
     the English the table was made from (compared by english_key). Record structure is not
@@ -294,11 +349,14 @@ def translate_by_text(data, own_name, tables, dictionary=None, extra=None):
     extra = extra or {}
     index = {}
     shared = defaultdict(set)
+    known = defaultdict(set)
     for table in tables:
         for key, entry in table["records"].items():
             kind, form = key.split(":")
             index[(kind, *_owner(int(form, 16), table["masters"], table["plugin"]))] = entry["values"]
             for field_key, item in entry["values"].items():
+                if recover_legacy:
+                    known[(kind, field_key.split(":")[0].encode("ascii"))].add(item["text"])
                 if item["en"]:
                     shared[(kind, field_key.split(":")[0].encode("ascii"), english_key(item["en"].encode("latin-1")))].add(item["text"])
     dictionary = dictionary or {}
@@ -307,12 +365,20 @@ def translate_by_text(data, own_name, tables, dictionary=None, extra=None):
     from_dictionaries = defaultdict(set)
     for (kind, _, _), lines in dictionary.items():
         for (tag, en), ko in lines.items():
+            if recover_legacy:
+                known[(kind, tag)].add(ko)
             if (kind, tag, en) not in shared:
                 from_dictionaries[(kind, tag, en)].add(ko)
     shared.update(from_dictionaries)
     shared = {k: next(iter(v)) for k, v in shared.items() if len(v) == 1}
+    if recover_legacy:
+        for (kind, tag, _), ko in extra.items():
+            known[(kind, tag)].add(ko)
     target_masters = masters(data)
     stats = {"changed": 0, "dictionary": 0, "shared": 0, "extra": 0, "already": 0, "english_differs": 0}
+
+    if recover_legacy:
+        stats.update(normalized=0, preserved=0, unresolved=0)
 
     def replace(header, fields):
         kind = header[:4].decode("ascii")
@@ -328,11 +394,29 @@ def translate_by_text(data, own_name, tables, dictionary=None, extra=None):
                 output.extend(original)
                 continue
             current = value.removesuffix(b"\0")
-            if not current or _HANGUL.search(current.decode("utf-8", errors="ignore")):
+            if not current:
+                output.extend(original)
+                continue
+            try:
+                current_utf8 = current.decode("utf-8")
+            except UnicodeDecodeError:
+                current_utf8 = ""
+            item = values.get(f"{tag.decode('ascii')}:{n}")
+            if recover_legacy and current_utf8 and ("\ufffd" in current_utf8 or
+                    (not current_utf8.isascii() and not _HANGUL.search(current_utf8))):
+                recovered = _recover_corrupted_field(current, item, lines, tag)
+                if recovered is not None:
+                    stats["normalized"] += 1
+                    output.extend(_field_bytes(tag, recovered.encode("utf-8") + (b"\0" if value.endswith(b"\0") else b""), extended))
+                    continue
+            if _HANGUL.search(current_utf8):
+                if recover_legacy:
+                    stats["preserved"] += 1
+                    if "\ufffd" in current_utf8:
+                        stats["unresolved"] += 1
                 output.extend(original)
                 continue
             en = english_key(current)
-            item = values.get(f"{tag.decode('ascii')}:{n}")
             candidates = [
                 (item["text"] if item is not None and en == english_key(item["en"].encode("latin-1")) else None, "changed"),
                 (lines.get((tag, en)), "dictionary"),
@@ -349,6 +433,16 @@ def translate_by_text(data, own_name, tables, dictionary=None, extra=None):
 
             new, source = next(((text, name) for text, name in candidates if usable(text)), (None, None))
             if new is None:
+                if recover_legacy:
+                    legacy = _known_korean(current, known.get((kind, tag), ()))
+                    if legacy is not None:
+                        normalized = legacy.encode("utf-8")
+                        if normalized != current:
+                            stats["normalized"] += 1
+                            output.extend(_field_bytes(tag, normalized + (b"\0" if value.endswith(b"\0") else b""), extended))
+                            continue
+                    if "\ufffd" in current_utf8:
+                        stats["unresolved"] += 1
                 if item is not None and current != item["text"].encode("utf-8"):
                     stats["english_differs"] += 1
                 elif item is not None:
