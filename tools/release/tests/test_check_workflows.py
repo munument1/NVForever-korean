@@ -62,6 +62,18 @@ class CheckWorkflows(unittest.TestCase):
         self.assertEqual(cw.problems_in("release.yml", text), ["release.yml: job build writes contents, and is not listed in WRITERS"])
         self.assertEqual(cw.problems_in("ci.yml", GOOD), ["ci.yml: job publish writes contents, and is not listed in WRITERS"])
 
+    def test_one_time_patcher_promotion_has_narrow_permissions(self):
+        text = GOOD.replace("  publish:", "  promote:").replace(
+            "      contents: write", "      contents: write\n      actions: write"
+        )
+        self.assertEqual(cw.problems_in("promote-esm-patcher.yml", text), [])
+        self.assertTrue(cw.problems_in("ci.yml", text))
+        self.assertTrue(cw.problems_in("release.yml", text))
+        other = text.replace("  promote:", "  other:")
+        self.assertTrue(cw.problems_in("promote-esm-patcher.yml", other))
+        broader = text.replace("      actions: write", "      actions: write\n      issues: write")
+        self.assertTrue(cw.problems_in("promote-esm-patcher.yml", broader))
+
     def test_third_party_actions_need_a_sha_and_a_comment(self):
         p = cw.problems_in("release.yml", GOOD.replace(f"Swatinem/rust-cache@{SHA} # v2", "Swatinem/rust-cache@v2"))
         self.assertEqual(len(p), 1)

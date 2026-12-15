@@ -1,0 +1,185 @@
+name: Promote Fallout 3NT Korean ESM Patcher v0.1
+
+# One-time promotion, never an engine build or a tag/asset rewrite.
+# UTC Dec 16 20:00 = KST Dec 17 05:00. GitHub schedules can be delayed.
+on:
+  schedule:
+    - cron: '0,10,20,30,40,50 * 16-24 12 *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check only; do not change the release or disable this workflow"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-fallout3nt-korean-v01
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'munument1/NVForever-korean'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify official release and promote existing patcher
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          UPSTREAM = "LootJunkieAzza/NVForever"
+          REPO = "munument1/NVForever-korean"
+          TAG = "v0.10.0"
+          TARGET_ID = 474853483
+          PREVIOUS_LATEST = 467239432
+          WORKFLOW = "promote-esm-patcher.yml"
+          START = dt.datetime(2026, 12, 16, 20, tzinfo=dt.timezone.utc)
+          DEADLINE = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
+          MERGES = {
+              6483: "3ccc21dfdd5b143c8cc33634b44dbbc4be188ecf",
+              6485: "849bd1173fd89cefab42aaecdd778bb6fe23fe61",
+              6486: "2e44e1cb746c5e8c848d09682f8db9516eebd7b4",
+          }
+          UPSTREAM_ASSETS = {
+              f"NVForever-{TAG}-x86_64-pc-windows-msvc.zip",
+              f"NVForever-{TAG}-x86_64-unknown-linux-gnu.tar.gz",
+              "SHA256SUMS.txt",
+          }
+          PATCHER_ASSETS = {
+              "Fallout3NTKoreanPatcher.exe": 27994418,
+              "Fallout3NTKoreanPatcher-linux-x86_64.tar.gz": 40692312,
+              "PATCHER-LICENSE.txt": 1066,
+              "SHA256SUMS.txt": 290,
+          }
+          dry = False
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+                  dry = str(json.load(f).get("inputs", {}).get("dry_run", True)).lower() != "false"
+
+          def api(repo, path, method="GET", data=None, missing=False):
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "Fallout3NT-release-promotion",
+              }
+              if repo == REPO:
+                  headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+              payload = None if data is None else json.dumps(data).encode("utf-8")
+              if payload is not None:
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/{path}",
+                  data=payload, headers=headers, method=method,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=40) as response:
+                      body = response.read()
+                      return json.loads(body) if body else None
+              except urllib.error.HTTPError as err:
+                  if missing and err.code == 404:
+                      return None
+                  raise RuntimeError(f"GitHub API {method} {repo}/{path}: HTTP {err.code}") from err
+
+          def disable():
+              if not dry:
+                  api(REPO, f"actions/workflows/{WORKFLOW}/disable", method="PUT")
+                  print("One-time workflow disabled.")
+
+          def assets(release):
+              return {a["name"]: a["size"] for a in release["assets"]
+                      if a.get("state") == "uploaded" and a.get("size", 0) > 0}
+
+          def check_target():
+              target = api(REPO, f"releases/{TARGET_ID}")
+              if target["tag_name"] != "v0.1" or target["draft"]:
+                  raise RuntimeError("Unexpected target tag or draft state; no changes made.")
+              if assets(target) != PATCHER_ASSETS:
+                  raise RuntimeError("Patcher asset names/sizes changed; manual review required.")
+              return target
+
+          def main():
+              now = dt.datetime.now(dt.timezone.utc)
+              if now < START and not dry:
+                  print("Waiting for the approved start time.")
+                  return
+              if now >= DEADLINE and not dry:
+                  disable()
+                  raise SystemExit("Monitoring window ended. Review manually if promotion has not completed.")
+
+              target = check_target()
+              latest = api(REPO, "releases/latest", missing=True)
+              if not target["prerelease"]:
+                  if latest and latest["id"] == TARGET_ID:
+                      print("Target is already the latest stable release.")
+                      disable()
+                      return
+                  raise RuntimeError("Target is no longer a prerelease but is not Latest; manual review required.")
+              if not latest or latest["id"] != PREVIOUS_LATEST:
+                  raise RuntimeError("Latest release changed since authorization; no changes made.")
+
+              official = api(UPSTREAM, f"releases/tags/{TAG}", missing=True)
+              if not official or official.get("draft") or not official.get("published_at"):
+                  print(f"Waiting for official {TAG} publication.")
+                  return
+              published = dt.datetime.fromisoformat(official["published_at"].replace("Z", "+00:00"))
+              if published < START:
+                  raise RuntimeError("Release predates the approved launch window; manual review required.")
+              if not UPSTREAM_ASSETS.issubset(assets(official)):
+                  print("Waiting for both official platform archives and checksums.")
+                  return
+              for number, sha in MERGES.items():
+                  comparison = api(UPSTREAM, f"compare/{sha}...{TAG}?per_page=1&page=1")
+                  if comparison.get("status") not in ("ahead", "identical") or comparison.get("merge_base_commit", {}).get("sha") != sha:
+                      raise RuntimeError(f"Official tag does not contain merged PR #{number}; no changes made.")
+                  print(f"PR #{number} is an ancestor of {TAG}.")
+
+              old_intro = "게임 데이터 전용 프리릴리즈입니다."
+              old_plan = "정식 NVForever 한국어 지원 배포와 호환 검증 후 v1.0을 계획합니다."
+              body = target.get("body") or ""
+              if body.count(old_intro) != 1 or body.count(old_plan) != 1:
+                  raise RuntimeError("Release notes changed; manual review required.")
+              body = body.replace(old_intro, "게임 데이터 전용 정식 배포본입니다.", 1)
+              body = body.replace(old_plan, "v1.0은 실제 게임 호환 검증 후 계획합니다.", 1)
+              body += (
+                  "\n\n## 공식 NVForever 한국어 지원 전환\n"
+                  f"- [공식 NVForever {TAG}](https://github.com/{UPSTREAM}/releases/tag/{TAG}) "
+                  "공개 및 한국어 지원 PR #6483, #6485, #6486의 태그 포함을 확인하여 기존 v0.1을 정식 최신 릴리즈로 전환했습니다.\n"
+                  "- Windows/Linux 배포 파일, 태그 및 번역 자료는 기존 v0.1과 동일합니다. 패처는 게임 데이터만 변경합니다.\n"
+                  "- 기존 커스텀 엔진 사용자는 설정·세이브를 백업한 뒤 공식 엔진을 별도 폴더에 설치하거나 이전 설치기의 엔진 복원 기능을 사용하세요. 기존 한국어 ESM은 보존할 수 있습니다.\n"
+                  "- 공식 엔진에서의 실제 인게임 한글 표시·적용/복원과 Fallout 3 원본 엔진 호환성은 별도 검증 대상입니다. 이번 전환은 인게임 검증 완료나 Fallout 3 단독 엔진 지원을 뜻하지 않습니다.\n"
+              )
+              if dry:
+                  print("Dry run: all release metadata and ancestry checks passed; no changes made.")
+                  return
+
+              # Re-read before mutation to avoid overwriting a newer manual release/edit.
+              current = check_target()
+              latest_now = api(REPO, "releases/latest", missing=True)
+              if current["prerelease"] is not True or current.get("body") != target.get("body") or not latest_now or latest_now["id"] != PREVIOUS_LATEST:
+                  raise RuntimeError("Release changed during verification; no changes made.")
+              updated = api(REPO, f"releases/{TARGET_ID}", method="PATCH", data={
+                  "prerelease": False, "make_latest": "true", "body": body,
+              })
+              if updated["prerelease"] or updated["tag_name"] != "v0.1" or assets(updated) != PATCHER_ASSETS:
+                  raise RuntimeError("Unexpected update result; review release manually.")
+              confirmed = api(REPO, "releases/latest")
+              if confirmed["id"] != TARGET_ID:
+                  raise RuntimeError("Latest verification failed; review release manually.")
+              print(f"Promoted and verified: {updated['html_url']}")
+              disable()
+
+          main()
+          PY
