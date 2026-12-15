@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 
 import nvsd_install
+import verify_release_gmst
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -58,4 +59,5 @@ if __name__ == "__main__":
     p.add_argument("--out")
     p.add_argument("--gmst", required=True, help="Verified FalloutNV.esm.GMST.json")
     a = p.parse_args()
+    verify_release_gmst.verify(Path(a.gmst).read_bytes())
     build(a.tables, a.sst, a.extra, a.out, gmst=a.gmst)

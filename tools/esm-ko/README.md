@@ -32,6 +32,8 @@ NVForever의 NVSD 지원을 이용하며 추가 ESP나 실행 파일은 설치�
 를 실행하고 gmst-audit.json의 미매칭·해시·충돌을 검토하세요. 실제 데이터와 영문 서식 인수 검증이 끝나기 전에는 배포하지 않습니다.
 번역 데이터 자체는 Git에 커밋하지 않습니다.
 
+v0.1 후보 입력은 `gmst-v0.1-manifest.json`에 고정합니다: 1,315개, 승인된 SHA-256, 충돌로 제외한 `sAccept`와 `sLevelUpSkillCounterPl` 2개. `python verify_release_gmst.py <GMST JSON>`으로 확인할 수 있습니다. 빌드 시 동일 SHA-256이 필요하며 실제 설치 시 대상 FalloutNV.esm의 레코드 충돌을 검사합니다. 원작 전체 및 인게임 검증이 완료된 것으로 간주하지 않습니다.
+
 패처 빌드: 기존 배포용 자료와 검증한 GMST JSON을 저장소 밖에서 준비하세요.
 ```powershell
 python build_package.py --tables <tables> --sst <ttw.sst> <yupttw.sst> --extra <supplement.json> --gmst <verified FalloutNV.esm.GMST.json>

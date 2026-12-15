@@ -1,0 +1,25 @@
+name: GMST v0.1 candidate regression tests
+on:
+  push:
+    branches: [codex/nvsd-gmst-patcher]
+permissions:
+  contents: read
+jobs:
+  tests:
+    if: github.repository == 'munument1/NVForever-korean'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run patcher regression suite
+        working-directory: tools/esm-ko
+        run: python -m unittest -v

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "version": "0.1",
+  "filename": "FalloutNV.esm.GMST.json",
+  "count": 1315,
+  "sha256": "21e46cc90edddf9083b5278e5fc34e235122ab5bb62bc7c7dd396647bea188df",
+  "reference_sha256": "4acacca218b29fa00a0ead6c27b2381afe1673684f30e6acf58a4ad714acc5fc",
+  "terminology_pr": 8197,
+  "terminology_head": "55e8d519e7342b74a90372daac8a7abb5c28161c",
+  "excluded": [
+    {
+      "EDID": "sAccept",
+      "FORMID": "000801"
+    },
+    {
+      "EDID": "sLevelUpSkillCounterPl",
+      "FORMID": "000A7B"
+    }
+  ],
+  "validation": "Reference identities and printf tokens checked; actual master collision check runs on target before patching."
+}
