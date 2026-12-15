@@ -22,6 +22,8 @@ def archive_data(executable):
             pass
         elif len(parts) == 3 and parts[1] == "sst" and parts[2].endswith(".sst"):
             pass
+        elif parts == ("package", "nvsd", "FalloutNV.esm.GMST.json"):
+            pass
         elif parts == ("package", "extra", "ttw_extra_ko.json"):
             pass
         else:

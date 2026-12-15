@@ -12,6 +12,7 @@ import queue
 import re
 
 import esm_ko
+import nvsd_install
 
 VERSION = "0.1"
 TITLE = "Fallout 3NT Korean ESM Patcher"
@@ -108,7 +109,12 @@ def standalone_nv_data(game):
 
 
 def install_nv(game, package, log=print):
-    esm_ko.apply(standalone_nv_data(game), package / "tables" / "FalloutNV", log, [package / "extra" / "ttw_extra_ko.json"])
+    data = standalone_nv_data(game)
+    payload = package / nvsd_install.PACKAGE_PATH
+    if not payload.is_file():
+        raise ValueError("GMST 번역 자료가 없습니다. 배포본을 다시 확인하세요")
+    esm_ko.apply(data, package / "tables" / "FalloutNV", log,
+                 [package / "extra" / "ttw_extra_ko.json"], gmst_payload=payload.read_bytes())
 
 
 def install_fo3(game, package, log=print):
@@ -233,7 +239,7 @@ def gui():
         options.append((on, rows))
         return box
 
-    option("1. New Vegas ESM 번역", "Steam 영문 원본 FalloutNV.esm과 DLC에 한국어 번역을 적용합니다.",
+    option("1. New Vegas ESM 번역", "Steam 영문 원본 FalloutNV.esm·DLC 번역과 NVForever용 GMST JSON을 함께 설치합니다.",
            [("게임 폴더", new_vegas_folder())])
     option("2. Fallout 3 ESM 번역", "원본 Fallout3.esm 및 DLC 전용. UTF-8 한글 표시를 지원하는 실행 환경이 필요합니다.",
            [("게임 폴더", fallout3_folder())])
@@ -357,7 +363,8 @@ def check(package):
     tables = {g: len(list((package / "tables" / g).glob("*.json"))) for g in ("FalloutNV", "Fallout3")}
     dictionaries = [p.name for p in sorted((package / "sst").glob("*.sst"))]
     extra = len(esm_ko.read_json(package / "extra" / "ttw_extra_ko.json")["lines"])
-    return {"tables": tables, "dictionaries": dictionaries, "extra_lines": extra}
+    gmst = len(nvsd_install.validate_payload((package / nvsd_install.PACKAGE_PATH).read_bytes()))
+    return {"tables": tables, "dictionaries": dictionaries, "extra_lines": extra, "gmst": gmst}
 
 
 if __name__ == "__main__":

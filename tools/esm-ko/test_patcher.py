@@ -6,6 +6,16 @@ import os
 
 import esm_ko
 import patcher
+import nvsd_install
+from nvsd_gmst import json_bytes
+
+GMST = json_bytes({"GMST": [{"FORMID": "000990", "EDID": "sExample", "DATA": "한글"}]})
+
+
+def put_gmst(package):
+    path = package / nvsd_install.PACKAGE_PATH
+    path.parent.mkdir(parents=True)
+    path.write_bytes(GMST)
 
 
 class PatcherTests(unittest.TestCase):
@@ -33,8 +43,9 @@ class PatcherTests(unittest.TestCase):
             (package / "tables/Fallout3/Fallout3.json").write_text("{}")
             (package / "sst/ttw.sst").write_bytes(b"test")
             (package / "extra/ttw_extra_ko.json").write_text('{"lines": []}')
+            put_gmst(package)
             self.assertEqual(patcher.check(package), {"tables": {"FalloutNV": 1, "Fallout3": 1},
-                                                     "dictionaries": ["ttw.sst"], "extra_lines": 0})
+                                                     "dictionaries": ["ttw.sst"], "extra_lines": 0, "gmst": 1})
 
     def test_apply_routes_only_to_esm_patching(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -46,13 +57,14 @@ class PatcherTests(unittest.TestCase):
             (package / "sst").mkdir(parents=True)
             dictionary = package / "sst/ttw.sst"
             dictionary.touch()
+            put_gmst(package)
             log = lambda _: None
             with patch.object(esm_ko, "apply") as apply, patch.object(esm_ko, "apply_ttw") as apply_ttw:
                 patcher.install_nv(root, package, log)
                 (data / "TaleOfTwoWastelands.esm").write_bytes(b"test")
                 patcher.install_ttw(data, package, log)
             extra = [package / "extra/ttw_extra_ko.json"]
-            apply.assert_called_once_with(data.resolve(), package / "tables/FalloutNV", log, extra)
+            apply.assert_called_once_with(data.resolve(), package / "tables/FalloutNV", log, extra, gmst_payload=GMST)
             apply_ttw.assert_called_once_with(data.resolve(), [package / "tables/Fallout3", package / "tables/FalloutNV"],
                                               [dictionary], extra, log)
 

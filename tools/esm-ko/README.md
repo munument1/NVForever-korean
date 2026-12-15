@@ -7,7 +7,7 @@ Fallout 3, Fallout: New Vegas, Tale of Two Wastelands의 ESM 번역을 UTF-8로 
 
 | 항목 | 고르는 폴더 | 적용 범위 |
 |---|---|---|
-| New Vegas | 게임 폴더 | 원본 본편 및 DLC 9개 |
+| New Vegas | 게임 폴더 | 원본 본편 및 DLC 9개 + NVForever용 GMST JSON |
 | Fallout 3 | 게임 폴더 | 원본 본편 및 DLC 5개 |
 | TTW | TaleOfTwoWastelands.esm이 있는 폴더 | TTW 변환본, 본편·DLC, TTW·YUPTTW |
 
@@ -19,9 +19,22 @@ Fallout 3, Fallout: New Vegas, Tale of Two Wastelands의 ESM 번역을 UTF-8로 
 - 번역 표·사전은 이전 배포본의 자료를 재사용합니다. 원본 ESM·ESP·BSA는 포함하지 않습니다.
 - 정식 한국어 지원 NVForever가 배포되고 호환성을 확인한 이후 v1.0을 계획합니다.
 
-패처 빌드: 기존 배포용 자료를 저장소 밖에서 준비하세요.
+### GMST 동시 설치 (v0.1 개발 후보)
+New Vegas ESM 번역 선택 시 검증된 UTF-8 `Data/Strings/FalloutNV.esm.GMST.json`을 함께 설치합니다.
+NVForever의 NVSD 지원을 이용하며 추가 ESP나 실행 파일은 설치하지 않습니다. Fallout 3와 TTW에는 이번 단계에서 적용하지 않습니다.
+원본 마스터와 FormID/EDID를 대조한 후 ESM과 같은 백업 기록에 새 JSON을 기록합니다.
+다른 JSON이 이미 있으면 덮어쓰지 않고 적용을 중단하며, 동일한 기존 파일은 소유하지 않습니다.
+복원은 패처가 생성한 변경되지 않은 JSON만 삭제하며 이후 수정된 JSON은 보존합니다.
+기존 v0.1의 ESM 패치가 남아 있으면 먼저 해당 버전으로 복원하세요.
+
+포르투갈어 NVSD의 원본 대응표와 권한이 확인된 한국어 GMST 플러그인을 준비한 뒤
+`nvsd_gmst.py --reference <FalloutNV.esm.GMST.json> --korean-plugin <한국어 ESP> --english-master <영문 FalloutNV.esm> --out <새 출력 폴더>`
+를 실행하고 gmst-audit.json의 미매칭·해시·충돌을 검토하세요. 실제 데이터와 영문 서식 인수 검증이 끝나기 전에는 배포하지 않습니다.
+번역 데이터 자체는 Git에 커밋하지 않습니다.
+
+패처 빌드: 기존 배포용 자료와 검증한 GMST JSON을 저장소 밖에서 준비하세요.
 ```powershell
-python build_package.py --tables <tables> --sst <ttw.sst> <yupttw.sst> --extra <supplement.json>
+python build_package.py --tables <tables> --sst <ttw.sst> <yupttw.sst> --extra <supplement.json> --gmst <verified FalloutNV.esm.GMST.json>
 python -m unittest -v
 python -m PyInstaller patcher.spec
 ```

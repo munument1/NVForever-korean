@@ -15,6 +15,7 @@ import time
 
 from esm_text import digest, english_key, extract_changes, translate, translate_by_text
 import sst
+import nvsd_install
 
 BACKUP = "esm-ko-backup"
 TTW_BACKUP = "esm-ko-backup-ttw"
@@ -109,7 +110,7 @@ def load_extra(paths):
     return out
 
 
-def apply(data_dir, tables_dir, log=print, extra_files=()):
+def apply(data_dir, tables_dir, log=print, extra_files=(), *, gmst_payload=None):
     """The game's own masters: each table to the plugin of its name, structure checked;
     then the supplements for what is still English."""
     extra = load_extra(extra_files)
@@ -133,7 +134,7 @@ def apply(data_dir, tables_dir, log=print, extra_files=()):
                     log(f"{name}  보충 번역 {more['extra']}")
                 return result
             yield target.name, run
-    _patch(Path(data_dir), jobs(), log)
+    _patch(Path(data_dir), jobs(), log, gmst_payload=gmst_payload)
 
 
 def apply_ttw(data_dir, tables_dirs, sst_files=(), extra_files=(), log=print):
@@ -160,10 +161,11 @@ def apply_ttw(data_dir, tables_dirs, sst_files=(), extra_files=(), log=print):
     _patch(Path(data_dir), jobs(), log, TTW_BACKUP)
 
 
-def _patch(data_dir, jobs, log, backup_name=BACKUP):
+def _patch(data_dir, jobs, log, backup_name=BACKUP, *, gmst_payload=None):
     backup = data_dir / backup_name  # inside: a sibling would be a mod beside an MO2 mod folder
     if (backup / STATE).exists():
         raise ValueError(f"이미 패치되어 있습니다. 먼저 restore를 실행하세요 ({backup})")
+    gmst_target = nvsd_install.prepare(data_dir, gmst_payload, log) if gmst_payload is not None else None
     entries = []
     state = {"format": 1, "entries": entries}
     try:
@@ -181,6 +183,19 @@ def _patch(data_dir, jobs, log, backup_name=BACKUP):
             write_atomic(target, result)
             # Load order can follow modification times: keep the original's.
             shutil.copystat(saved, target)
+        if gmst_target is not None:
+            entries.append({"plugin": gmst_target.relative_to(data_dir).as_posix(), "original": None,
+                            "patched": digest(gmst_payload), "kind": nvsd_install.KIND})
+            write_json(backup / STATE, state)
+            try:
+                nvsd_install.write_new(gmst_target, gmst_payload)
+            except FileExistsError:
+                # A file appeared after preflight; do not claim or delete it.
+                entries.pop()
+                if not entries:
+                    (backup / STATE).unlink(missing_ok=True)
+                raise
+            log(f"GMST JSON 설치  {gmst_target}")
     except BaseException:
         if entries:
             log("오류가 나서 바꾼 파일을 되돌립니다")
@@ -202,7 +217,11 @@ def restore(data_dir, force=False, log=print, entries=None, backup_name=BACKUP):
         if not state_path.exists():
             raise ValueError(f"패치 기록이 없습니다 ({state_path})")
         entries = read_json(state_path)["entries"]
+    gmst_targets = []
     for entry in entries:
+        if entry.get("kind") == nvsd_install.KIND:
+            gmst_targets.append(nvsd_install.restore_target(data_dir, entry))
+            continue
         target = data_dir / entry["plugin"]
         saved = backup / entry["plugin"]
         if digest(saved.read_bytes()) != entry["original"]:
@@ -210,7 +229,12 @@ def restore(data_dir, force=False, log=print, entries=None, backup_name=BACKUP):
         current = digest(target.read_bytes()) if target.exists() else None
         if current not in {entry["patched"], entry["original"]} and not force:
             raise ValueError(f"패치 후 바뀐 파일입니다: {target}. 그래도 되돌리려면 --force")
+    for target in gmst_targets:
+        target.unlink(missing_ok=True)
+        log(f"GMST JSON 복원  {target}")
     for entry in entries:
+        if entry.get("kind") == nvsd_install.KIND:
+            continue
         os.replace(backup / entry["plugin"], data_dir / entry["plugin"])
         log(f"복원  {entry['plugin']}")
     state_path.unlink(missing_ok=True)

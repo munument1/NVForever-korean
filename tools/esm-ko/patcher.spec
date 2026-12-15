@@ -7,6 +7,10 @@ package = os.environ.get("NVF_PATCHER_PACKAGE", str(Path(SPECPATH) / "package"))
 # Only these data directories may enter the installer, even if an old
 # full-engine package is accidentally selected.
 payload = [(str(Path(package) / name), f"package/{name}") for name in ("tables", "sst", "extra")]
+gmst = Path(package) / "nvsd" / "FalloutNV.esm.GMST.json"
+if not gmst.is_file():
+    raise SystemExit("Verified GMST payload required for this build")
+payload.append((str(gmst), "package/nvsd"))
 a = Analysis(["patcher.py"], datas=payload + [(str(icon), "ui")], excludes=["unittest"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="Fallout3NTKoreanPatcher", console=False, upx=False,
