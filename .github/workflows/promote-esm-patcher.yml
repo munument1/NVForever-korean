@@ -58,12 +58,18 @@ jobs:
               f"NVForever-{TAG}-x86_64-unknown-linux-gnu.tar.gz",
               "SHA256SUMS.txt",
           }
-          PATCHER_ASSETS = {
-              "Fallout3NTKoreanPatcher.exe": 27994418,
-              "Fallout3NTKoreanPatcher-linux-x86_64.tar.gz": 40692312,
-              "PATCHER-LICENSE.txt": 1066,
-              "SHA256SUMS.txt": 290,
+          # Promotion is conditional on the approved GMST-integrated build.
+          # The replacement job verifies both platforms, server digests and SHA256SUMS
+          # before writing this machine-readable manifest to the existing release.
+          PATCHER_NAMES = {
+              "Fallout3NTKoreanPatcher.exe",
+              "Fallout3NTKoreanPatcher-linux-x86_64.tar.gz",
+              "PATCHER-LICENSE.txt",
+              "SHA256SUMS.txt",
           }
+          GMST_SOURCE = "e701c86036e45277b990f0111cc9370f0794f2e1"
+          GMST_SHA = "21e46cc90edddf9083b5278e5fc34e235122ab5bb62bc7c7dd396647bea188df"
+          MANIFEST_PREFIX = "<!-- gmst-v0.1-manifest: "
           dry = False
           if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
               with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
@@ -102,12 +108,37 @@ jobs:
               return {a["name"]: a["size"] for a in release["assets"]
                       if a.get("state") == "uploaded" and a.get("size", 0) > 0}
 
+          def check_patcher_assets(target):
+              body = target.get("body") or ""
+              if body.count(MANIFEST_PREFIX) != 1:
+                  raise RuntimeError("GMST-integrated v0.1 is not verified yet; no promotion.")
+              raw, sep, _ = body.split(MANIFEST_PREFIX, 1)[1].partition(" -->")
+              if not sep:
+                  raise RuntimeError("Invalid GMST release manifest.")
+              m = json.loads(raw)
+              if m.get("source") != GMST_SOURCE or m.get("gmst") != GMST_SHA or m.get("count") != 1315:
+                  raise RuntimeError("Unexpected GMST source, count, or hash.")
+              expected = m.get("assets", {})
+              actual = {a["name"]: a for a in target["assets"]}
+              if len(actual) != len(target["assets"]) or set(actual) != PATCHER_NAMES or set(expected) != PATCHER_NAMES:
+                  raise RuntimeError("Unexpected release assets or incomplete replacement.")
+              for name, info in expected.items():
+                  digest = info.get("digest", "")
+                  size = info.get("size")
+                  if set(info) != {"size", "digest"} or type(size) is not int or size <= 0 or not digest.startswith("sha256:") or len(digest) != 71 or any(c not in "0123456789abcdef" for c in digest[7:]):
+                      raise RuntimeError("Invalid asset manifest entry.")
+                  a = actual[name]
+                  if a.get("state") != "uploaded" or a.get("size") != size or a.get("digest") != digest:
+                      raise RuntimeError(f"Asset differs from verified GMST build: {name}")
+              if expected["PATCHER-LICENSE.txt"] != {"size": 1066, "digest": "sha256:3da0a1c6bae4ad0780d5cb6a9ae64cb1ac872314e0bc05456d16531bf3292a47"}:
+                  raise RuntimeError("License asset changed.")
+              print("GMST v0.1 build manifest and all four release asset digests verified.")
+
           def check_target():
               target = api(REPO, f"releases/{TARGET_ID}")
               if target["tag_name"] != "v0.1" or target["draft"]:
                   raise RuntimeError("Unexpected target tag or draft state; no changes made.")
-              if assets(target) != PATCHER_ASSETS:
-                  raise RuntimeError("Patcher asset names/sizes changed; manual review required.")
+              check_patcher_assets(target)
               return target
 
           def main():
@@ -157,7 +188,7 @@ jobs:
                   "\n\n## 공식 NVForever 한국어 지원 전환\n"
                   f"- [공식 NVForever {TAG}](https://github.com/{UPSTREAM}/releases/tag/{TAG}) "
                   "공개 및 한국어 지원 PR #6483, #6485, #6486의 태그 포함을 확인하여 기존 v0.1을 정식 최신 릴리즈로 전환했습니다.\n"
-                  "- Windows/Linux 배포 파일, 태그 및 번역 자료는 기존 v0.1과 동일합니다. 패처는 게임 데이터만 변경합니다.\n"
+                  "- GMST 보충 번역을 통합한 v0.1의 Windows/Linux 배포 파일과 태그를 유지했습니다. 패처는 게임 데이터만 변경합니다.\n"
                   "- 기존 커스텀 엔진 사용자는 설정·세이브를 백업한 뒤 공식 엔진을 별도 폴더에 설치하거나 이전 설치기의 엔진 복원 기능을 사용하세요. 기존 한국어 ESM은 보존할 수 있습니다.\n"
                   "- 공식 엔진에서의 실제 인게임 한글 표시·적용/복원과 Fallout 3 원본 엔진 호환성은 별도 검증 대상입니다. 이번 전환은 인게임 검증 완료나 Fallout 3 단독 엔진 지원을 뜻하지 않습니다.\n"
               )
@@ -173,8 +204,9 @@ jobs:
               updated = api(REPO, f"releases/{TARGET_ID}", method="PATCH", data={
                   "prerelease": False, "make_latest": "true", "body": body,
               })
-              if updated["prerelease"] or updated["tag_name"] != "v0.1" or assets(updated) != PATCHER_ASSETS:
+              if updated["prerelease"] or updated["tag_name"] != "v0.1":
                   raise RuntimeError("Unexpected update result; review release manually.")
+              check_patcher_assets(updated)
               confirmed = api(REPO, "releases/latest")
               if confirmed["id"] != TARGET_ID:
                   raise RuntimeError("Latest verification failed; review release manually.")
