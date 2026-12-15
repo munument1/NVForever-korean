@@ -1,0 +1,111 @@
+name: Build v0.1 GMST-integrated patcher candidate
+# Build only: never edits a release, tag, or the existing promotion schedule.
+on:
+  workflow_dispatch:
+    inputs:
+      gmst_gzip_base64:
+        description: "Reviewed v0.1 GMST JSON compressed with gzip and encoded with base64"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: v01-gmst-candidate
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'munument1/NVForever-korean'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            exe: Fallout3NTKoreanPatcher.exe
+          - os: ubuntu-24.04
+            platform: linux
+            exe: Fallout3NTKoreanPatcher
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/esm-ko
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'e701c86036e45277b990f0111cc9370f0794f2e1'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux UI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk
+      - name: Verify reviewed GMST input (do not print translation text)
+        run: |
+          python - <<'PY'
+          import base64, gzip, io, json, os
+          from pathlib import Path
+          from verify_release_gmst import verify
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          data = base64.b64decode(event["inputs"]["gmst_gzip_base64"], validate=True)
+          with gzip.GzipFile(fileobj=io.BytesIO(data)) as compressed:
+              raw = compressed.read(1024 * 1024 + 1)
+          if len(raw) > 1024 * 1024:
+              raise ValueError("Oversize GMST payload")
+          print(f"Verified {verify(raw)} GMST entries")
+          Path("FalloutNV.esm.GMST.json").write_bytes(raw)
+          PY
+      - name: Install packager and run regression tests
+        run: |
+          python -m pip install "pyinstaller==6.20.0" pillow
+          python -c 'import tkinter'
+          python -m unittest -v
+      - name: Recover published translation tables
+        run: |
+          curl --fail --location --retry 3 --output previous.exe https://github.com/munument1/NVForever-korean/releases/download/kr-v0.9.0-test-2026.12.03.3/NVForeverKoreanPatcher.exe
+          python reuse_release_payload.py extract previous.exe recovered
+          python build_package.py --tables recovered/tables --sst recovered/sst/*.sst --extra recovered/extra/ttw_extra_ko.json --gmst FalloutNV.esm.GMST.json
+      - name: Build and verify executable and payload
+        env:
+          EXE: ${{ matrix.exe }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python -m PyInstaller --noconfirm patcher.spec
+          python reuse_release_payload.py verify "dist/$EXE" package
+          python -c 'import subprocess,sys,json,pathlib; p=pathlib.Path("check.json").resolve(); subprocess.run([str(pathlib.Path("dist",sys.argv[1]).resolve()),"--check",str(p)],check=True,timeout=120); d=json.loads(p.read_text(encoding="utf-8")); assert all(d["tables"].values()) and d["dictionaries"] and d["extra_lines"] > 0 and d["gmst"] == 1315 and "nvforever" not in d; print(d)' "$EXE"
+          mkdir release
+          if [ "$PLATFORM" = "windows" ]; then
+            cp "dist/$EXE" release/Fallout3NTKoreanPatcher.exe
+          else
+            chmod +x "dist/$EXE"
+            tar -C dist -czf release/Fallout3NTKoreanPatcher-linux-x86_64.tar.gz "$EXE"
+          fi
+          cp LICENSE release/PATCHER-LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gmst-v01-${{ matrix.platform }}
+          path: tools/esm-ko/release/
+          if-no-files-found: error
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gmst-v01-*
+          merge-multiple: true
+          path: release
+      - name: Assemble verified candidate assets
+        run: |
+          cd release
+          sha256sum Fallout3NTKoreanPatcher.exe Fallout3NTKoreanPatcher-linux-x86_64.tar.gz PATCHER-LICENSE.txt > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fallout3NT-v0.1-GMST-candidate
+          path: release/
+          if-no-files-found: error
