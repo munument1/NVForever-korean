@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'e701c86036e45277b990f0111cc9370f0794f2e1'
+          ref: '${{ github.sha }}'
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -140,5 +140,5 @@ jobs:
           path: rollback/
           if-no-files-found: error
           retention-days: 30
-      - name: Replace existing prerelease assets without moving its tag
+      - name: Replace existing release assets without moving its tag
         run: python tools/esm-ko/replace_gmst_release.py publish

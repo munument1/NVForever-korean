@@ -50,19 +50,66 @@ def target_path(data):
     return target
 
 
-def prepare(data, raw, log=print):
-    ref = validate_payload(raw)
-    target = target_path(data)
-    if target.exists() and target.read_bytes() != raw:
-        raise ValueError(f"Existing GMST translation differs: {target}; move it aside first")
-    master = child(Path(data), "FalloutNV.esm")
+def remap(data, raw, log=print):
+    """Use the target's EDIDs, never the localized reference's object IDs."""
+    validate_payload(raw)
+    data = Path(data)
+    master = child(data, "FalloutNV.esm")
     if not master.is_file():
         raise ValueError("FalloutNV.esm is missing")
-    nvsd_gmst.verify_master(master.read_bytes(), ref)
+    master_raw = master.read_bytes()
+    occupied, existing = set(), {}
+    for tag, flags, form, payload in nvsd_gmst.plugin_records(master_raw):
+        if tag == b"TES4":
+            continue
+        if form >> 24 or form in occupied:
+            raise ValueError("Expected unique standalone FalloutNV master IDs")
+        occupied.add(form)
+        if tag == b"GMST" and not flags & 0x20:
+            fields = nvsd_gmst.gmst_fields(flags, payload)
+            name = fields.get(b"EDID", b"").rstrip(b"\0").decode("ascii")
+            key = name.lower()
+            if key in existing:
+                raise ValueError(f"Duplicate master EDID: {name}")
+            existing[key] = form, name
+    # Reserve IDs used in locally visible plugins, including master overrides.
+    for plugin in data.iterdir():
+        if plugin.suffix.lower() not in {".esm", ".esp", ".esl"} or plugin == master:
+            continue
+        for tag, _, form, _ in nvsd_gmst.plugin_records(plugin.read_bytes()):
+            if tag != b"TES4" and (form & 0xffffff) >= 0xf00000:
+                occupied.add(form & 0xffffff)
+    rows = json.loads(raw)["GMST"]
+    candidate = 0xfeffff
+    generated = 0
+    for row in sorted(rows, key=lambda row: row["EDID"].lower()):
+        key = row["EDID"].lower()
+        if key in existing:
+            form, row["EDID"] = existing[key]
+        else:
+            while candidate in occupied and candidate >= 0xf00000:
+                candidate -= 1
+            if candidate < 0xf00000:
+                raise ValueError("No free NVSD GMST object IDs")
+            form = candidate
+            candidate -= 1
+            generated += 1
+        row["FORMID"] = f"{form:06X}"
+    result = nvsd_gmst.json_bytes({"GMST": rows})
+    nvsd_gmst.verify_master(master_raw, validate_payload(result))
+    log(f"GMST: {len(rows) - generated} existing EDIDs, {generated} new IDs")
+    return result
+
+
+def prepare(data, raw, log=print):
+    raw = remap(data, raw, log)
+    target = target_path(data)
     if target.exists():
+        if target.read_bytes() != raw:
+            raise ValueError(f"Existing GMST translation differs: {target}; move it aside first")
         log(f"GMST JSON already present; left untouched: {target}")
-        return None
-    return target
+        return None, raw
+    return target, raw
 
 
 def write_new(target, raw):

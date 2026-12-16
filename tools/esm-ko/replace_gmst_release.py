@@ -1,4 +1,4 @@
-"""Replace the authorized v0.1 prerelease assets only after both platform builds pass.
+"""Replace the authorized v0.1 release assets only after both platform builds pass.
 
 The old files are first backed up and verified. Upload under temporary names, verify
 server hashes, rename, update notes, recheck, then remove obsolete backup assets.
@@ -16,15 +16,16 @@ import tempfile
 
 REPO = "munument1/NVForever-korean"
 RID = 474853483
-LATEST = 467239432
+LATEST = RID
 TAG = "v0.1"
-SOURCE = "e701c86036e45277b990f0111cc9370f0794f2e1"
+TAG_SHA = "0e88afe64b20e64a6e32e52361c7162116019e88"
+SOURCE = os.environ["GITHUB_SHA"]
 GMST = "21e46cc90edddf9083b5278e5fc34e235122ab5bb62bc7c7dd396647bea188df"
 OLD = {
-    "Fallout3NTKoreanPatcher.exe": (854386213, 27994418, "74a6d28acdd5f2372f2b07256e464e198d2ff34078c9fed475873ab922de83bb"),
-    "Fallout3NTKoreanPatcher-linux-x86_64.tar.gz": (854386208, 40692312, "e62eb743bbce73a084deb92c8d601f0528f1bc2b93f9c7ef9feb14ab22fca84f"),
+    "Fallout3NTKoreanPatcher.exe": (883631617, 28032768, '82d98c433486af041e73c77cab6fde6b23231da131b4205dec661be822cd3598'),
+    "Fallout3NTKoreanPatcher-linux-x86_64.tar.gz": (883631607, 40729495, 'fe84821ca23a9a67575130f8d4a5838cf7521815ec918dcb3139e3e54bda1159'),
     "PATCHER-LICENSE.txt": (854386212, 1066, "3da0a1c6bae4ad0780d5cb6a9ae64cb1ac872314e0bc05456d16531bf3292a47"),
-    "SHA256SUMS.txt": (854386210, 290, "b6839a79b5cf7a64f1c08a02f2d0969b37da0c706791b1b6d5a0a4dffb0ed981"),
+    "SHA256SUMS.txt": (883631611, 290, 'f111c1c2da0d98460859db4741279622fb93271d1f5be5074a42d6c8cd06dda9'),
 }
 CHANGED = tuple(n for n in OLD if n != "PATCHER-LICENSE.txt")
 MARKER = "<!-- gmst-v0.1-manifest: "
@@ -61,10 +62,12 @@ def matches(a, expected):
 
 
 def header(r):
-    if r["id"] != RID or r["tag_name"] != TAG or r["draft"] or not r["prerelease"]:
+    if r["id"] != RID or r["tag_name"] != TAG or r["draft"] or r["prerelease"]:
         raise RuntimeError("Unexpected v0.1 state")
     if api("releases/latest")["id"] != LATEST:
         raise RuntimeError("Latest release changed")
+    if api(f"git/ref/tags/{TAG}")["object"]["sha"] != TAG_SHA:
+        raise RuntimeError("v0.1 tag changed")
 
 
 def old_release():
@@ -76,8 +79,8 @@ def old_release():
     for name, (id_, size, sha) in OLD.items():
         if not matches(a[name], {"id": id_, "size": size, "digest": "sha256:" + sha}):
             raise RuntimeError(f"Original release asset changed: {name}")
-    if MARKER in (r.get("body") or ""):
-        raise RuntimeError("GMST update already present")
+    if (r.get("body") or "").count(MARKER) != 1:
+        raise RuntimeError("Expected a single existing GMST manifest")
     return r
 
 
@@ -154,18 +157,16 @@ def publish():
             raise RuntimeError("Backup missing or changed")
     out = validate_new()
     manifest = {"source": SOURCE, "gmst": GMST, "count": 1315, "assets": out}
-    body = original["body"].replace(
-        "소스는 태그의 tools/esm-ko에 있습니다.",
-        f"GMST 통합 패처 소스: [고정 커밋](https://github.com/{REPO}/tree/{SOURCE}/tools/esm-ko)."
+    text, sep, _ = original["body"].partition("\n## GMST ")
+    if not sep:
+        raise RuntimeError("Expected existing GMST release notes")
+    body = text.rstrip().replace(
+        "e701c86036e45277b990f0111cc9370f0794f2e1/tools/esm-ko", f"{SOURCE}/tools/esm-ko"
     )
-    body += ("\n\n## GMST 보충 번역 통합\n"
-             "- New Vegas ESM 번역 선택 시 원본에 없는 문자열 GMST 1,315개를 "
-             "UTF-8 Data/Strings/FalloutNV.esm.GMST.json으로 함께 설치합니다.\n"
-             "- NVForever의 네이티브 NVSD 지원을 이용합니다. 공식 한국어 번역과 용어를 통일했고 "
-             "충돌 후보 2개는 제외했습니다. 대상 ESM 충돌 검사는 설치 전에 수행합니다.\n"
-             "- Fallout 3 및 TTW 번역 방식은 그대로입니다. Windows/Linux 회귀 테스트 및 "
-             "내장 번역 자료 바이트 검증을 통과했습니다. 실제 게임 내 표시 검증은 미실시입니다.\n"
-             f"- GMST JSON SHA-256: {GMST}\n"
+    body += ("\n\n## GMST 설치 오류 수정\n"
+             "- New Vegas: 대상 FalloutNV.esm의 EDID를 기준으로 1,315개 한국어 GMST를 다시 연결합니다. 원본에 없는 설정은 설치 폴더에서 비어 있는 ID에 배정합니다.\n"
+             "- 기존 한국어 문구와 Fallout 3·TTW 번역 데이터는 변경하지 않았습니다. Windows에서 사용자 인게임 확인을 마쳤고, Linux는 빌드 및 자체 검사를 통과했습니다(인게임 미검증).\n"
+             f"- Embedded GMST source SHA-256: {GMST}\n"
              + MARKER + json.dumps(manifest, ensure_ascii=True, separators=(",", ":")) + " -->\n")
     # Nothing is deleted until the replacement is fully verified.
     tempnames = {n: n + ".gmst-new-" + RUN for n in CHANGED}
@@ -224,7 +225,7 @@ def publish():
     for n in CHANGED:
         delete(OLD[n][0])
     final = verify_canonical(out, body, OLD)
-    print("Updated existing prerelease:", final["html_url"])
+    print("Updated existing release:", final["html_url"])
     print(json.dumps(manifest, indent=2))
 
 

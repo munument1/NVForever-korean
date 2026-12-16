@@ -165,7 +165,9 @@ def _patch(data_dir, jobs, log, backup_name=BACKUP, *, gmst_payload=None):
     backup = data_dir / backup_name  # inside: a sibling would be a mod beside an MO2 mod folder
     if (backup / STATE).exists():
         raise ValueError(f"이미 패치되어 있습니다. 먼저 restore를 실행하세요 ({backup})")
-    gmst_target = nvsd_install.prepare(data_dir, gmst_payload, log) if gmst_payload is not None else None
+    gmst_target = None
+    if gmst_payload is not None:
+        gmst_target, gmst_payload = nvsd_install.prepare(data_dir, gmst_payload, log)
     entries = []
     state = {"format": 1, "entries": entries}
     try:
