@@ -3,8 +3,6 @@ name: Promote Fallout 3NT Korean ESM Patcher v0.1
 # One-time promotion, never an engine build or a tag/asset rewrite.
 # UTC Dec 16 20:00 = KST Dec 17 05:00. GitHub schedules can be delayed.
 on:
-  schedule:
-    - cron: '0,10,20,30,40,50 * 16-24 12 *'
   workflow_dispatch:
     inputs:
       dry_run:
